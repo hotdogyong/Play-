@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include "../Iop_Module.h"
 #include "../Iop_SifMan.h"
 #include "../../SifModuleAdapter.h"
@@ -29,6 +30,7 @@ namespace Iop
 			void SetIoMode(IO_MODE);
 			void SetButton(unsigned int, unsigned int, PS2::CControllerInfo::BUTTON);
 			void SetBarcode(const std::string&);
+			void InsertCoin();
 
 			//CPadInterface
 			void SetButtonState(unsigned int, PS2::CControllerInfo::BUTTON, bool, uint8*) override;
@@ -99,6 +101,7 @@ namespace Iop
 			std::unique_ptr<Framework::CHttpServer> m_ioServer;
 			std::mutex m_barcodeMutex;
 			std::string m_currentBarcode;
+			std::atomic<uint32> m_insertedCoinCount = 0;
 		};
 	}
 }

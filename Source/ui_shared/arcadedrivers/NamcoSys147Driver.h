@@ -20,6 +20,7 @@ public:
 
 	bool HasBarcodeReader() override;
 	void SendBarcode(const std::string&) override;
+	void InsertCoin() override;
 
 private:
 	std::shared_ptr<Iop::Namco::CSys147> GetSys147Module();

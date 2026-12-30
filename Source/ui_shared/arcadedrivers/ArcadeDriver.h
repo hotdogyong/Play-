@@ -20,4 +20,8 @@ public:
 	virtual void SendBarcode(const std::string&)
 	{
 	}
+
+	virtual void InsertCoin()
+	{
+	}
 };

@@ -19,4 +19,5 @@ namespace ArcadeUtils
 
 	bool HasBarcodeReader();
 	void SendBarcode(const std::string&);
+	void InsertCoin();
 }

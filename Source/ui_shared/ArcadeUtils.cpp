@@ -428,3 +428,12 @@ void ArcadeUtils::SendBarcode(const std::string& barcode)
 		driver->SendBarcode(barcode);
 	}
 }
+
+void ArcadeUtils::InsertCoin()
+{
+	for(auto driver : g_drivers)
+	{
+		if(driver == nullptr) continue;
+		driver->InsertCoin();
+	}
+}

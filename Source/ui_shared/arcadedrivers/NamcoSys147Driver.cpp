@@ -91,3 +91,11 @@ void CNamcoSys147Driver::SendBarcode(const std::string& barcode)
 		sys147Module->SetBarcode(barcode);
 	}
 }
+
+void CNamcoSys147Driver::InsertCoin()
+{
+	if(auto sys147Module = GetSys147Module())
+	{
+		sys147Module->InsertCoin();
+	}
+}

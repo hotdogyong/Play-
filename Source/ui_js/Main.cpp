@@ -168,6 +168,11 @@ void sendBarcode(std::string barcode)
 	ArcadeUtils::SendBarcode(barcode);
 }
 
+void insertCoin()
+{
+	ArcadeUtils::InsertCoin();
+}
+
 std::string getArcadeSavesPath()
 {
 	auto path = CAppConfig::GetInstance().GetBasePath() / "arcadesaves";
@@ -194,6 +199,7 @@ EMSCRIPTEN_BINDINGS(Play)
 	function("bootArcade", &bootArcade);
 	function("setKeyState", &setKeyState);
 	function("sendBarcode", &sendBarcode);
+	function("insertCoin", &insertCoin);
 	function("getArcadeSavesPath", &getArcadeSavesPath);
 	function("notifyFramePresented", &CGSH_OpenGLJs::NotifyFramePresented);
 	function("getFrames", &getFrames);

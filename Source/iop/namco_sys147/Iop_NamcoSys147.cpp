@@ -94,6 +94,11 @@ void CSys147::SetBarcode(const std::string& barcode)
 	m_currentBarcode = barcode;
 }
 
+void CSys147::InsertCoin()
+{
+	m_insertedCoinCount++;
+}
+
 void CSys147::SetButtonState(unsigned int padNumber, PS2::CControllerInfo::BUTTON button, bool pressed, uint8* ram)
 {
 	const auto& binding = m_switchBindings.find({padNumber, button});
@@ -383,6 +388,7 @@ bool CSys147::Invoke99(uint32 method, uint32* args, uint32 argsSize, uint32* ret
 			//0x39 -> ???
 			//0x58 -> Mechanical Counter
 			//0x48 -> Coin Sensor
+			//0x41 -> Coin Sensor Event (only sent by the I/O board)
 			//0x68 -> Hopper
 
 			if(packet->command == 0x0F)
@@ -528,6 +534,23 @@ bool CSys147::Invoke99(uint32 method, uint32* args, uint32 argsSize, uint32* ret
 						m_currentBarcode.clear();
 					}
 
+					m_pendingReplies.emplace_back(reply);
+				}
+
+				if(uint32 coinCount = m_insertedCoinCount.exchange(0); coinCount != 0)
+				{
+					//Coin Sensor Event
+					//4 bytes for each sensor, ends when the upper nibble of the first byte is 0
+					//data[0] = lower nibble is the sensor index (starts at 1)
+					//data[1] = sensor status (0 = no error)
+					//data[2] = number of coins inserted (16-bits)
+					MODULE_99_PACKET reply = {};
+					reply.type = 2;
+					reply.command = 0x41;
+					reply.data[0] = 0x11;
+					reply.data[2] = static_cast<uint8>(coinCount);
+					reply.data[3] = static_cast<uint8>(coinCount >> 8);
+					reply.checksum = ComputePacketChecksum(reply);
 					m_pendingReplies.emplace_back(reply);
 				}
 			}
