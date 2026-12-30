@@ -17,6 +17,7 @@
     <header id="toolbar">
       <span id="fps" aria-label="每秒畫面數"></span>
       <span class="spacer"></span>
+      <button id="coinButton" hidden>投幣</button>
       <button id="cardsButton" class="primary" aria-pressed="false" hidden>卡片</button>
       <button id="scanButton" hidden>鏡頭掃卡</button>
       <button id="playersButton" aria-pressed="false">雙人按鍵</button>
@@ -33,6 +34,11 @@
           <h1>Play! 街機版</h1>
           <label for="gameSelect">遊戲版本</label>
           <select id="gameSelect"></select>
+          <label for="payMode">投幣設定</label>
+          <select id="payMode">
+            <option value="coin">要投幣（按「投幣」就當作投了一枚）</option>
+            <option value="free">免投幣</option>
+          </select>
           <label id="fileLabel" class="file disabled" for="fileInput">選擇遊戲檔</label>
           <input id="fileInput" type="file" disabled />
           <p id="fileHint"></p>
@@ -51,6 +57,7 @@
             <dl>
               <dt>← →</dt><dd>1P 左、右</dd>
               <dt>A D</dt><dd>2P 左、右</dd>
+              <dt>5</dt><dd>投幣</dd>
               <dt>C</dt><dd>用鏡頭掃卡</dd>
               <dt>1 或 T</dt><dd>測試（按住時打開機台設定）</dd>
               <dt>↑ ↓</dt><dd>機台設定的選單</dd>

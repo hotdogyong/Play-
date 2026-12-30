@@ -201,28 +201,42 @@ function isMachineSaveValid(data) {
   );
 }
 
-// Makes the game playable without opening the test menu: no coins needed, and cards come out after a game.
-// This is only done once, what's changed from the test menu afterwards is kept.
+const machineSavePath = (game) => `${saves.path}/${game.id}.backupram`;
+
+function readMachineSave(game) {
+  const path = machineSavePath(game);
+  return play.FS.analyzePath(path).exists ? new Uint8Array(play.FS.readFile(path)) : null;
+}
+
+// Makes the game playable without opening the test menu: sets if coins are needed, and cards come out after a game.
+// This is only done when what's chosen on the page changes, what's changed from the test menu afterwards is kept.
 function prepareMachine(game) {
-  const name = `${game.id}.backupram`;
-  const path = `${saves.path}/${name}`;
   const setting = `machinePrepared-${game.id}`;
-  let data = play.FS.analyzePath(path).exists ? new Uint8Array(play.FS.readFile(path)) : null;
-  if (isMachineSaveValid(data) && readSetting(setting, "") !== "") return;
+  const payMode = $("payMode").value;
+  const previous = readSetting(setting, "").replace("1", "free");
+  let data = readMachineSave(game);
+  const isValid = isMachineSaveValid(data);
+  if (isValid && previous === payMode) return;
   const block = new Uint8Array(MACHINE_SAVE.checksum + 4);
   const view = new DataView(block.buffer);
-  if (isMachineSaveValid(data)) {
+  if (isValid) {
     block.set(data.subarray(0, block.length));
   } else {
     data = new Uint8Array(MACHINE_SAVE.size);
     for (const [offset, value] of MACHINE_DEFAULTS) view.setUint32(offset, value, true);
   }
-  view.setUint32(FREE_PLAY, 1, true);
-  view.setUint32(CARD_DISPENSER, 1, true);
+  view.setUint32(FREE_PLAY, payMode === "free" ? 1 : 0, true);
+  if (!isValid || previous === "") view.setUint32(CARD_DISPENSER, 1, true);
   view.setUint32(MACHINE_SAVE.checksum, crc32(block.subarray(0, MACHINE_SAVE.checksum)), true);
   for (const offset of MACHINE_SAVE.copies) data.set(block, offset);
-  play.FS.writeFile(path, data);
-  writeSetting(setting, "1");
+  play.FS.writeFile(machineSavePath(game), data);
+  writeSetting(setting, payMode);
+}
+
+// Coins can also be turned on and off from the test menu.
+function updateCoinButton() {
+  const data = running ? readMachineSave(selectedGame()) : null;
+  $("coinButton").hidden = !isMachineSaveValid(data) || new DataView(data.buffer).getUint32(FREE_PLAY, true) !== 0;
 }
 
 // Input
@@ -281,6 +295,8 @@ function setupInput() {
     const pressed = event.type === "keydown";
     if (event.code === "KeyC") {
       if (pressed && !event.repeat) toggleScanner();
+    } else if (event.code === "Digit5" || event.code === "Numpad5") {
+      if (pressed && !event.repeat) play.insertCoin();
     } else if (KEYBOARD[event.code]) {
       setKey(KEYBOARD[event.code], event.code, pressed);
     } else {
@@ -596,6 +612,7 @@ async function startGame(file) {
     $("start").hidden = true;
     $("scanButton").hidden = false;
     $("cardsButton").hidden = false;
+    updateCoinButton();
     prepareScanner();
     navigator.wakeLock?.request("screen").catch(() => {});
   };
@@ -612,6 +629,8 @@ function setupPage() {
   if ($("gameSelect").selectedIndex === -1) $("gameSelect").selectedIndex = 0;
   const updateHint = () => ($("fileHint").textContent = `需要 ${selectedGame().file.name}，檔案只在這台裝置上讀取，不會上傳。`);
   $("gameSelect").addEventListener("change", updateHint);
+  $("payMode").value = readSetting("payMode", "coin");
+  $("payMode").addEventListener("change", () => writeSetting("payMode", $("payMode").value));
   updateHint();
 
   $("fileInput").addEventListener("change", (event) => {
@@ -626,6 +645,10 @@ function setupPage() {
     if (!$("fileInput").disabled) pickFile(event.dataTransfer.files[0]);
   });
 
+  $("coinButton").addEventListener("click", () => {
+    play.insertCoin();
+    $("coinButton").blur();
+  });
   $("scanButton").addEventListener("click", () => {
     toggleScanner();
     $("scanButton").blur();
@@ -663,7 +686,10 @@ async function main() {
   play.discImageDevice = new ImageDevice(play);
   play.ccall("initVm", "", [], []);
   await saves.open().catch((error) => console.warn("Saves won't be kept.", error));
-  setInterval(() => saves.store(), 3000);
+  setInterval(() => {
+    saves.store();
+    updateCoinButton();
+  }, 3000);
 
   let lastTime = performance.now();
   setInterval(() => {
