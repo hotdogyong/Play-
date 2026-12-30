@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+  <head>
+    <meta charset="utf-8" />
+    <title>Play! 街機版</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#14161a" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+    <meta name="apple-mobile-web-app-title" content="Play! 街機" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="icon" href="icon.png" />
+    <link rel="apple-touch-icon" href="icon.png" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header id="toolbar">
+      <button id="fps" aria-pressed="false" title="卡頓紀錄" hidden></button>
+      <span class="spacer"></span>
+      <button id="coinButton" hidden>投幣</button>
+      <button id="cardsButton" class="primary" aria-pressed="false" hidden>卡片</button>
+      <button id="scanButton" hidden>鏡頭掃卡</button>
+      <button id="playersButton" aria-pressed="false">雙人按鍵</button>
+      <button id="serviceButton" aria-pressed="false">機台設定</button>
+      <button id="controlsButton" aria-pressed="true">螢幕按鍵</button>
+      <button id="fullscreenButton">全螢幕</button>
+    </header>
+
+    <main id="stage">
+      <div id="screen">
+        <canvas id="outputCanvas" width="640" height="480" tabindex="-1"></canvas>
+
+        <section id="start">
+          <h1>Play! 街機版</h1>
+          <label for="gameSelect">遊戲版本</label>
+          <select id="gameSelect"></select>
+          <label for="payMode">投幣設定</label>
+          <select id="payMode">
+            <option value="coin">要投幣（按「投幣」就當作投了一枚）</option>
+            <option value="free">免投幣</option>
+          </select>
+          <label id="fileLabel" class="file disabled" for="fileInput">選擇遊戲檔</label>
+          <input id="fileInput" type="file" disabled />
+          <p id="fileHint"></p>
+          <p id="status" role="status">載入中…</p>
+          <details>
+            <summary>iPad 選不到檔案？</summary>
+            <ul>
+              <li>先在「檔案」App 把遊戲檔搬到「我的 iPad」裡，再回來選。</li>
+              <li>檔案旁邊有雲朵圖示，代表還沒下載。長按它，點「立即下載」，等雲朵消失再選。</li>
+              <li>點「選擇遊戲檔」後，要選「選擇檔案」，不是「照片圖庫」。</li>
+              <li>也可以讓「檔案」App 和 Safari 並排，直接把檔案拖進這個網頁。</li>
+            </ul>
+          </details>
+          <details>
+            <summary>鍵盤操作</summary>
+            <dl>
+              <dt>← →</dt><dd>1P 左、右</dd>
+              <dt>A D</dt><dd>2P 左、右</dd>
+              <dt>5</dt><dd>投幣</dd>
+              <dt>C</dt><dd>用鏡頭掃卡</dd>
+              <dt>1 或 T</dt><dd>測試（按住時打開機台設定）</dd>
+              <dt>↑ ↓</dt><dd>機台設定的選單</dd>
+              <dt>Z 或 Enter</dt><dd>確定</dd>
+            </dl>
+          </details>
+          <p class="credits">
+            以 <a href="https://github.com/jpd002/Play-">Play!</a> 模擬器修改，非官方版本。<a href="https://github.com/hotdogyong/Play-/tree/feature/arcade-web">原始碼</a>・<a href="License.txt">授權</a><br />
+            卡片條碼整理自玩家社群的 <a href="https://docs.google.com/spreadsheets/d/1CbBiaGXh8Kiq20VubqkGdwByh6mY6jTwFGv_XPnkyVM/edit">Animal Kaiser Barcodes</a>，
+            台灣譯名與能力值參考 <a href="https://animalkaiser.fandom.com/">Animal Kaiser Wiki</a>（CC BY-SA）與<a href="https://forum.gamer.com.tw/Co.php?bsn=17579&amp;sn=135">巴哈姆特</a>
+          </p>
+        </section>
+
+        <section id="scanner" hidden>
+          <video id="scannerVideo" playsinline muted></video>
+          <p id="scannerStatus" role="status"></p>
+          <button id="scannerClose">關閉</button>
+        </section>
+
+        <section id="perf" aria-label="卡頓紀錄" hidden>
+          <table>
+            <thead>
+              <tr id="perfColumns"></tr>
+            </thead>
+            <tbody id="perfNow"></tbody>
+            <tbody>
+              <tr>
+                <th id="perfSlowestTitle" scope="rowgroup">最近 3 分鐘最卡的幾秒</th>
+              </tr>
+            </tbody>
+            <tbody id="perfSlowest"></tbody>
+          </table>
+        </section>
+      </div>
+
+      <aside id="cards" aria-label="卡片" hidden>
+        <div id="cardFilters">
+          <input id="cardSearch" type="search" placeholder="搜尋卡片名稱或卡號" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="搜尋卡片" />
+          <div id="cardSelects">
+            <select id="cardOrder" aria-label="排序"></select>
+            <select id="cardRarity" aria-label="稀有度"></select>
+            <select id="cardVersion" aria-label="版本"></select>
+          </div>
+          <div id="cardTypes" role="group" aria-label="種類"></div>
+          <p id="cardStatus" role="status"></p>
+        </div>
+        <ul id="cardList"></ul>
+      </aside>
+    </main>
+
+    <footer id="controls">
+      <div id="service" hidden>
+        <p>
+          點「測試」打開選單，再點一次離開。要改的項目在 <b>GAME OPTIONS</b>：<br />
+          移到項目按「確定」，數字閃爍時用「上」「下」改，再按「確定」。
+        </p>
+        <button data-key="Key1" data-latch>測試</button>
+        <button data-key="ArrowUp">上</button>
+        <button data-key="ArrowDown">下</button>
+        <button data-key="KeyZ">確定</button>
+      </div>
+      <div id="pads">
+        <div class="pad" data-player="1">
+          <button class="big left" data-key="ArrowLeft">左</button>
+          <span class="player">1P</span>
+          <button class="big right" data-key="ArrowRight">右</button>
+        </div>
+        <div class="pad" data-player="2" hidden>
+          <button class="big left" data-key="Player2Left">左</button>
+          <span class="player">2P</span>
+          <button class="big right" data-key="Player2Right">右</button>
+        </div>
+      </div>
+    </footer>
+
+    <script src="audio_unlock.js"></script>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
