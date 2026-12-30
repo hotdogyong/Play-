@@ -9,4 +9,5 @@ public:
 
 	void BootElf(std::string);
 	void BootDiscImage(std::string);
+	void BootArcade(std::string);
 };

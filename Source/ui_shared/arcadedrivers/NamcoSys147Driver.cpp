@@ -8,21 +8,39 @@
 #include "iop/namco_sys147/Iop_NamcoNANDDevice.h"
 #include "iop/namco_sys147/Iop_NamcoSys147.h"
 
+#ifdef __EMSCRIPTEN__
+#include "Js_DiscImageDeviceStream.h"
+#include "CachedReadStream.h"
+#endif
+
+static std::unique_ptr<Framework::CStream> CreateNandImageStream(const fs::path& nandPath)
+{
+#ifdef __EMSCRIPTEN__
+	//The image is a file picked by the user in the browser. Every read is a round trip to
+	//the browser's main thread, so, avoid doing that for every single sector.
+	return std::make_unique<CCachedReadStream>(std::make_unique<CJsDiscImageDeviceStream>());
+#else
+	return std::make_unique<Framework::CStdStream>(nandPath.string().c_str(), "rb");
+#endif
+}
+
 void CNamcoSys147Driver::PrepareEnvironment(CPS2VM* virtualMachine, const ARCADE_MACHINE_DEF& def)
 {
 	auto baseId = def.parent.empty() ? def.id : def.parent;
 	fs::path arcadeRomPath = CAppConfig::GetInstance().GetPreferencePath(PREF_PS2_ARCADEROMS_DIRECTORY);
 
 	fs::path nandPath = arcadeRomPath / baseId / def.nandFileName;
+#ifndef __EMSCRIPTEN__
 	if(!fs::exists(nandPath))
 	{
 		throw std::runtime_error(string_format("Failed to find '%s' in game's directory.", def.nandFileName.c_str()));
 	}
+#endif
 
 	auto iopBios = dynamic_cast<CIopBios*>(virtualMachine->m_iop->m_bios.get());
 	for(const auto& mount : def.nandMounts)
 	{
-		iopBios->GetIoman()->RegisterDevice(mount.first.c_str(), std::make_shared<Iop::Namco::CNamcoNANDDevice>(std::make_unique<Framework::CStdStream>(nandPath.string().c_str(), "rb"), mount.second));
+		iopBios->GetIoman()->RegisterDevice(mount.first.c_str(), std::make_shared<Iop::Namco::CNamcoNANDDevice>(CreateNandImageStream(nandPath), mount.second));
 	}
 
 	{

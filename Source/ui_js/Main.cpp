@@ -6,7 +6,9 @@
 #include "input/PH_GenericInput.h"
 #include "InputProviderEmscripten.h"
 #include "ui_shared/StatsManager.h"
+#include "ui_shared/ArcadeUtils.h"
 #include "DefaultAppConfig.h"
+#include "PathUtils.h"
 
 CPs2VmJs* g_virtualMachine = nullptr;
 CGSHandler::NewFrameEvent::Connection g_gsNewFrameConnection;
@@ -101,6 +103,9 @@ extern "C" void initVm()
 		bindingManager.SetSimulatedAxisBinding(0, PS2::CControllerInfo::ANALOG_RIGHT_Y,
 		                                       CInputProviderEmscripten::MakeBindingTarget("KeyI"),
 		                                       CInputProviderEmscripten::MakeBindingTarget("KeyK"));
+
+		bindingManager.SetSimpleBinding(1, PS2::CControllerInfo::DPAD_LEFT, CInputProviderEmscripten::MakeBindingTarget("Player2Left"));
+		bindingManager.SetSimpleBinding(1, PS2::CControllerInfo::DPAD_RIGHT, CInputProviderEmscripten::MakeBindingTarget("Player2Right"));
 	}
 
 	{
@@ -129,6 +134,35 @@ void bootDiscImage(std::string path)
 	g_virtualMachine->BootDiscImage(path);
 }
 
+void bootArcade(std::string arcadeDefFilename)
+{
+	g_virtualMachine->BootArcade(arcadeDefFilename);
+}
+
+void setKeyState(std::string code, bool pressed)
+{
+	if(pressed)
+	{
+		g_inputProvider->OnKeyDown(code.c_str());
+	}
+	else
+	{
+		g_inputProvider->OnKeyUp(code.c_str());
+	}
+}
+
+void sendBarcode(std::string barcode)
+{
+	ArcadeUtils::SendBarcode(barcode);
+}
+
+std::string getArcadeSavesPath()
+{
+	auto path = CAppConfig::GetInstance().GetBasePath() / "arcadesaves";
+	Framework::PathUtils::EnsurePathExists(path);
+	return path.string();
+}
+
 int getFrames()
 {
 	return CStatsManager::GetInstance().GetFrames();
@@ -145,6 +179,10 @@ EMSCRIPTEN_BINDINGS(Play)
 
 	function("bootElf", &bootElf);
 	function("bootDiscImage", &bootDiscImage);
+	function("bootArcade", &bootArcade);
+	function("setKeyState", &setKeyState);
+	function("sendBarcode", &sendBarcode);
+	function("getArcadeSavesPath", &getArcadeSavesPath);
 	function("getFrames", &getFrames);
 	function("clearStats", &clearStats);
 }

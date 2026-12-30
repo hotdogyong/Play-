@@ -49,6 +49,8 @@ list(APPEND SHARED_UI_PROJECT_LIBS PlayCore)
 
 set(SHARED_UI_SRC_FILES
 	arcadedrivers/ArcadeDriver.h
+	arcadedrivers/CachedReadStream.cpp
+	arcadedrivers/CachedReadStream.h
 	arcadedrivers/NamcoSys147Driver.cpp
 	arcadedrivers/NamcoSys147Driver.h
 	arcadedrivers/NamcoSys246Driver.cpp

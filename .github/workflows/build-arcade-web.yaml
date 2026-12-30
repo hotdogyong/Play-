@@ -1,0 +1,36 @@
+name: Build Arcade Web
+
+on:
+  push:
+    branches: [feature/arcade-web]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Setup Emscripten
+      uses: emscripten-core/setup-emsdk@v16
+      with:
+        version: 4.0.1
+    - name: Install Dependencies
+      run: |
+        sudo apt update
+        sudo apt install ninja-build
+    - name: Checkout
+      uses: actions/checkout@v7
+      with:
+        submodules: recursive
+        fetch-depth: 0
+    - name: Generate CMake Project
+      run: emcmake cmake --preset wasm-ninja
+    - name: Build
+      run: cmake --build build_cmake/build/wasm-ninja --config Release --target Play
+    - name: Assemble Site
+      run: js/arcade_browser/assemble.sh build_cmake/build/wasm-ninja/Source/ui_js/Release site
+    - name: Upload Site
+      uses: actions/upload-artifact@v7
+      with:
+        name: arcade_web
+        if-no-files-found: error
+        path: site

@@ -345,12 +345,10 @@ static CArcadeDriver* g_drivers[] =
 };
 // clang-format on
 
-void ArcadeUtils::BootArcadeMachine(CPS2VM* virtualMachine, const fs::path& arcadeDefFilename)
+void ArcadeUtils::LoadArcadeMachine(CPS2VM* virtualMachine, const fs::path& arcadeDefFilename)
 {
 	auto def = LoadArcadeMachineDefinition(arcadeDefFilename);
 
-	//Reset PS2VM
-	virtualMachine->Pause();
 	virtualMachine->Reset(PS2::EE_EXT_RAM_SIZE, PS2::IOP_EXT_RAM_SIZE);
 
 	if(def.driver == ARCADE_MACHINE_DEF::DRIVER::UNKNOWN)
@@ -376,6 +374,12 @@ void ArcadeUtils::BootArcadeMachine(CPS2VM* virtualMachine, const fs::path& arca
 		    ApplyPatchesFromArcadeDefinition(virtualMachine, def);
 		    ApplyIdleLoopBlocksFromArcadeDefinition(virtualMachine, def);
 	    };
+}
+
+void ArcadeUtils::BootArcadeMachine(CPS2VM* virtualMachine, const fs::path& arcadeDefFilename)
+{
+	virtualMachine->Pause();
+	LoadArcadeMachine(virtualMachine, arcadeDefFilename);
 
 #ifndef DEBUGGER_INCLUDED
 	virtualMachine->Resume();

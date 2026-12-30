@@ -4,6 +4,8 @@
 #include "BasicBlock.h"
 #include "PS2VM_Preferences.h"
 #include "AppConfig.h"
+#include "ui_shared/ArcadeUtils.h"
+#include <emscripten.h>
 
 extern "C" uint32 LWL_Proxy(uint32, uint32, CMIPS*);
 extern "C" uint32 LWR_Proxy(uint32, uint32, CMIPS*);
@@ -80,5 +82,28 @@ void CPs2VmJs::BootDiscImage(std::string path)
 		}
 		printf("Starting...\r\n");
 		ResumeImpl();
+	});
+}
+
+void CPs2VmJs::BootArcade(std::string arcadeDefFilename)
+{
+	//Files are read asynchronously by the browser's main thread, so, this can't run over there.
+	PauseAsync();
+	m_mailBox.SendCall([this, arcadeDefFilename]() {
+		std::string errorMessage;
+		try
+		{
+			ArcadeUtils::LoadArcadeMachine(this, arcadeDefFilename);
+			ResumeImpl();
+		}
+		catch(const std::exception& ex)
+		{
+			errorMessage = ex.what();
+			if(errorMessage.empty()) errorMessage = "Unknown error.";
+		}
+		MAIN_THREAD_EM_ASM({
+			if(Module.onArcadeBoot) Module.onArcadeBoot(UTF8ToString($0));
+		},
+		                   errorMessage.c_str());
 	});
 }

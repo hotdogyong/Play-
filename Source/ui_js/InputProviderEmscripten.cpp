@@ -32,6 +32,9 @@ enum
 	INPUT_KEY_3,
 	INPUT_KEY_8,
 	INPUT_KEY_9,
+
+	INPUT_PLAYER2_LEFT,
+	INPUT_PLAYER2_RIGHT,
 };
 
 uint32 CInputProviderEmscripten::GetId() const
@@ -97,6 +100,10 @@ BINDINGTARGET CInputProviderEmscripten::MakeBindingTarget(const EM_UTF8* code)
 		keyCode = INPUT_KEY_8;
 	else if(!strcmp(code, "Key9"))
 		keyCode = INPUT_KEY_9;
+	else if(!strcmp(code, "Player2Left"))
+		keyCode = INPUT_PLAYER2_LEFT;
+	else if(!strcmp(code, "Player2Right"))
+		keyCode = INPUT_PLAYER2_RIGHT;
 	else
 		keyCode = code[0];
 	return BINDINGTARGET(PROVIDER_ID, DeviceIdType{{0}}, keyCode, BINDINGTARGET::KEYTYPE::BUTTON);
