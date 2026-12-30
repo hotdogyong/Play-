@@ -11,7 +11,7 @@ OUTPUT_DIR="$2"
 
 mkdir -p "$OUTPUT_DIR/zxing"
 cp -R "$SOURCE_DIR/public/." "$OUTPUT_DIR/"
-cp "$PLAY_DIR/Play.js" "$PLAY_DIR/Play.wasm" "$OUTPUT_DIR/"
+cp "$PLAY_DIR/Play.js" "$PLAY_DIR/Play.wasm" "$SOURCE_DIR/../../License.txt" "$OUTPUT_DIR/"
 
 # Barcode reading library, served from the same origin since the page is cross-origin isolated.
 TEMP_DIR="$(mktemp -d)"

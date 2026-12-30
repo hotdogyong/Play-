@@ -31,8 +31,8 @@
         <h1>Play! 街機版</h1>
         <label for="gameSelect">遊戲版本</label>
         <select id="gameSelect"></select>
-        <label id="fileLabel" class="file" for="fileInput">選擇遊戲檔</label>
-        <input id="fileInput" type="file" />
+        <label id="fileLabel" class="file disabled" for="fileInput">選擇遊戲檔</label>
+        <input id="fileInput" type="file" disabled />
         <p id="fileHint"></p>
         <p id="status" role="status">載入中…</p>
         <details>
@@ -45,6 +45,9 @@
             <dt>↑ ↓ Enter</dt><dd>機台設定的選單</dd>
           </dl>
         </details>
+        <p class="credits">
+          以 <a href="https://github.com/jpd002/Play-">Play!</a> 模擬器修改，非官方版本。<a href="https://github.com/hotdogyong/Play-/tree/feature/arcade-web">原始碼</a>・<a href="License.txt">授權</a>
+        </p>
       </section>
 
       <section id="scanner" hidden>

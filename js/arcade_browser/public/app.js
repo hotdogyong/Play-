@@ -358,6 +358,11 @@ function showFatalError(message) {
   setStatus(message, true);
 }
 
+function setFileInputEnabled(enabled) {
+  $("fileLabel").classList.toggle("disabled", !enabled);
+  $("fileInput").disabled = !enabled;
+}
+
 function selectedGame() {
   return GAMES.find((game) => game.id === $("gameSelect").value);
 }
@@ -370,13 +375,13 @@ async function startGame(file) {
     return;
   }
   writeSetting("game", game.id);
-  $("fileLabel").classList.add("disabled");
-  $("fileInput").disabled = true;
+  setFileInputEnabled(false);
   setStatus("啟動中…");
   play.discImageDevice.file = file;
   play.onArcadeBoot = (errorMessage) => {
     if (errorMessage) {
       showFatalError(`啟動失敗：${errorMessage}`);
+      setFileInputEnabled(true);
       return;
     }
     running = true;
@@ -396,8 +401,6 @@ function setupPage() {
   $("gameSelect").addEventListener("change", updateHint);
   updateHint();
 
-  $("fileLabel").classList.add("disabled");
-  $("fileInput").disabled = true;
   $("fileInput").addEventListener("change", (event) => {
     const file = event.target.files[0];
     event.target.value = "";
@@ -448,8 +451,7 @@ async function main() {
     lastTime = now;
   }, 1000);
 
-  $("fileLabel").classList.remove("disabled");
-  $("fileInput").disabled = false;
+  setFileInputEnabled(true);
   setStatus("");
 }
 

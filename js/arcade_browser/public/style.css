@@ -152,6 +152,15 @@ button[aria-pressed="true"] {
   margin: 0;
 }
 
+#start .credits {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+a {
+  color: var(--accent);
+}
+
 #start p {
   max-width: 32em;
   margin: 0;
