@@ -69,12 +69,10 @@ extern "C" void initVm()
 	g_virtualMachine->CreateGSHandler(CGSH_OpenGLJs::GetFactoryFunction(g_context));
 
 	{
-		//Size here needs to match the size of the canvas in HTML file.
-
 		CGSHandler::PRESENTATION_PARAMS presentationParams;
 		presentationParams.mode = CGSHandler::PRESENTATION_MODE_FIT;
-		presentationParams.windowWidth = 640;
-		presentationParams.windowHeight = 480;
+		presentationParams.windowWidth = CGSH_OpenGLJs::CANVAS_WIDTH;
+		presentationParams.windowHeight = CGSH_OpenGLJs::CANVAS_HEIGHT;
 
 		g_virtualMachine->m_ee->m_gs->SetPresentationParams(presentationParams);
 	}

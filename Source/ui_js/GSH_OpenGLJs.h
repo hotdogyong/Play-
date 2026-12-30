@@ -6,6 +6,10 @@
 class CGSH_OpenGLJs : public CGSH_OpenGL
 {
 public:
+	//Needs to match the size of the canvas in HTML file.
+	static constexpr uint32 CANVAS_WIDTH = 640;
+	static constexpr uint32 CANVAS_HEIGHT = 480;
+
 	CGSH_OpenGLJs(EMSCRIPTEN_WEBGL_CONTEXT_HANDLE);
 	virtual ~CGSH_OpenGLJs() = default;
 

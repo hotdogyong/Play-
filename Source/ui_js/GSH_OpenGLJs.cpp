@@ -43,7 +43,7 @@ void CGSH_OpenGLJs::CreateThreadContext()
 	EM_ASM({
 		specialHTMLTargets["!gs"] = new OffscreenCanvas($0, $1);
 	},
-	       m_presentationParams.windowWidth, m_presentationParams.windowHeight);
+	       CANVAS_WIDTH, CANVAS_HEIGHT);
 
 	EmscriptenWebGLContextAttributes attr;
 	emscripten_webgl_init_context_attributes(&attr);
@@ -66,7 +66,14 @@ void CGSH_OpenGLJs::InitializeImpl()
 {
 	if(m_context == 0)
 	{
-		CreateThreadContext();
+		//The browser's main thread is waiting for this function to complete, but some browsers need
+		//that thread to create a context. Do that right after instead, before any other GS call is made.
+		SendGSCall([this]() {
+			CreateThreadContext();
+			emscripten_webgl_make_context_current(m_context);
+			CGSH_OpenGL::InitializeImpl();
+		});
+		return;
 	}
 	emscripten_webgl_make_context_current(m_context);
 	CGSH_OpenGL::InitializeImpl();
