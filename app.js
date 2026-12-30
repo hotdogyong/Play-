@@ -21,7 +21,9 @@ const KEYBOARD = {
   ArrowDown: "ArrowDown",
   Enter: "KeyZ",
   NumpadEnter: "KeyZ",
+  KeyZ: "KeyZ",
   KeyT: "Key1",
+  Digit1: "Key1",
   KeyA: "Player2Left",
   KeyD: "Player2Right",
 };
@@ -86,7 +88,8 @@ class ImageDevice {
       .slice(offset, offset + size)
       .arrayBuffer()
       .then((data) => {
-        this.module.HEAPU8.set(new Uint8Array(data), address);
+        // The memory might have grown since the last time views on it were created.
+        new Uint8Array(this.module.wasmMemory.buffer).set(new Uint8Array(data), address);
         this.done = true;
       })
       .catch((error) => {
@@ -393,6 +396,10 @@ async function startGame(file) {
   play.bootArcade(`${game.id}.arcadedef`);
 }
 
+function pickFile(file) {
+  if (file) startGame(file).catch((error) => setStatus(`無法讀取檔案：${error.message}`, true));
+}
+
 function setupPage() {
   for (const game of GAMES) $("gameSelect").add(new Option(game.name, game.id));
   $("gameSelect").value = readSetting("game", GAMES[0].id);
@@ -402,9 +409,15 @@ function setupPage() {
   updateHint();
 
   $("fileInput").addEventListener("change", (event) => {
-    const file = event.target.files[0];
+    pickFile(event.target.files[0]);
     event.target.value = "";
-    if (file) startGame(file).catch((error) => setStatus(`無法讀取檔案：${error.message}`, true));
+  });
+
+  // Dropping the file on the page also works, from the Files app on an iPad for example.
+  window.addEventListener("dragover", (event) => event.preventDefault());
+  window.addEventListener("drop", (event) => {
+    event.preventDefault();
+    if (!$("fileInput").disabled) pickFile(event.dataTransfer.files[0]);
   });
 
   $("scanButton").addEventListener("click", () => {
