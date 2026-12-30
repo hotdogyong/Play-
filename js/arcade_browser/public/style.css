@@ -277,7 +277,7 @@ a {
 
 #cardSelects {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: 1.25fr 1fr 1fr;
   gap: 4px;
 }
 
@@ -351,6 +351,10 @@ a {
 
 .rarity-U {
   --rarity: #ff8a80;
+}
+
+.rarity-K {
+  --rarity: #d6a6ff;
 }
 
 .rarity-G {

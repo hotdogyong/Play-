@@ -247,9 +247,11 @@ function setKey(code, source, pressed) {
   }
 }
 
-function releaseAllKeys() {
+function releaseAllKeys({ latched = false } = {}) {
   for (const [code, sources] of heldKeys) {
-    for (const source of [...sources]) setKey(code, source, false);
+    for (const source of [...sources]) {
+      if (latched || source !== "latch") setKey(code, source, false);
+    }
   }
 }
 
@@ -289,13 +291,13 @@ function setupInput() {
   };
   window.addEventListener("keydown", onKey, { capture: true });
   window.addEventListener("keyup", onKey, { capture: true });
-  window.addEventListener("blur", releaseAllKeys);
+  window.addEventListener("blur", () => releaseAllKeys());
 
   const setupToggle = (id, setting, defaultValue, apply) => {
     const button = $(id);
     const set = (enabled) => {
       button.setAttribute("aria-pressed", enabled);
-      releaseAllKeys();
+      releaseAllKeys({ latched: true });
       apply(enabled);
     };
     set(readSetting(setting, defaultValue) === "1");
@@ -429,7 +431,7 @@ function toggleScanner() {
 //---------------------------------------------------------------------------
 
 const CARD_TYPES = { A: "動物", S: "強化", M: "奇蹟" };
-const CARD_RARITIES = { U: "究極卡", G: "金卡", S: "銀卡", B: "銅卡", N: "普卡", P: "贈品卡" };
+const CARD_RARITIES = { U: "究極卡", K: "帝王卡", G: "金卡", S: "銀卡", B: "銅卡", N: "普卡", P: "贈品卡" };
 const CARD_VERSIONS = {
   ...Object.fromEntries([8, 7, 6, 5, 4, 3, 2, 1].map((n) => [`E${n}`, `Evolution ${n}`])),
   ...Object.fromEntries([6, 5, 4, 3, 2, 1].map((n) => [`V${n}`, `第 ${n} 彈`])),
