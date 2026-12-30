@@ -8,7 +8,8 @@ self.addEventListener("fetch", (event) => {
   if (request.cache === "only-if-cached" && request.mode !== "same-origin") return;
   if (new URL(request.url).origin !== self.location.origin) return;
   event.respondWith(
-    fetch(request).then((response) => {
+    // Always ask the web host for changes, files from different versions don't work together.
+    fetch(request, { cache: "no-cache" }).then((response) => {
       if (response.status === 0) return response;
       const headers = new Headers(response.headers);
       headers.set("Cross-Origin-Embedder-Policy", "require-corp");
