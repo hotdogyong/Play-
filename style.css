@@ -79,6 +79,11 @@ button[aria-pressed="true"] {
   font-weight: 600;
 }
 
+.primary[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 #toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -97,8 +102,15 @@ button[aria-pressed="true"] {
 }
 
 #stage {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+#screen {
   position: relative;
   flex: 1;
+  min-width: 0;
   min-height: 0;
 }
 
@@ -230,6 +242,116 @@ a {
 
 #scannerStatus {
   margin: 8px 0;
+}
+
+#cards {
+  display: flex;
+  flex-direction: column;
+  width: min(360px, 45%);
+  background: var(--background);
+}
+
+#cardFilters {
+  display: grid;
+  gap: 8px;
+  padding: 0 12px 8px;
+}
+
+#cardSearch {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+#cardSearch:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: -1px;
+}
+
+#cardTypes {
+  display: flex;
+  gap: 4px;
+}
+
+#cardTypes button {
+  flex: 1;
+  padding: 0 4px;
+}
+
+#cardStatus {
+  margin: 0;
+  color: var(--muted);
+  font-size: 15px;
+}
+
+#cardList {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0 12px 12px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+
+#cardList li {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 4px;
+  content-visibility: auto;
+  contain-intrinsic-height: 58px;
+}
+
+#cardList .card {
+  flex: 1;
+  min-width: 0;
+  min-height: 58px;
+  padding: 6px 12px;
+  line-height: 1.35;
+  text-align: left;
+  white-space: normal;
+}
+
+#cardList .card small {
+  display: block;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+#cardList .card.sent {
+  border-color: var(--accent);
+}
+
+#cardList .star {
+  width: 48px;
+  padding: 0;
+  color: var(--muted);
+  font-size: 22px;
+}
+
+#cardList .star[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+@media (orientation: portrait) {
+  #stage {
+    flex-direction: column;
+  }
+
+  #cards {
+    flex: 1;
+    width: 100%;
+    min-height: 0;
+    padding-top: 8px;
+  }
 }
 
 #controls {

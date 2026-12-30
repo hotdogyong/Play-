@@ -17,7 +17,8 @@
     <header id="toolbar">
       <span id="fps" aria-label="每秒畫面數"></span>
       <span class="spacer"></span>
-      <button id="scanButton" class="primary" hidden>掃描卡片</button>
+      <button id="cardsButton" class="primary" aria-pressed="false" hidden>卡片</button>
+      <button id="scanButton" hidden>鏡頭掃卡</button>
       <button id="playersButton" aria-pressed="false">雙人按鍵</button>
       <button id="serviceButton" aria-pressed="false">機台設定</button>
       <button id="controlsButton" aria-pressed="true">螢幕按鍵</button>
@@ -25,46 +26,59 @@
     </header>
 
     <main id="stage">
-      <canvas id="outputCanvas" width="640" height="480" tabindex="-1"></canvas>
+      <div id="screen">
+        <canvas id="outputCanvas" width="640" height="480" tabindex="-1"></canvas>
 
-      <section id="start">
-        <h1>Play! 街機版</h1>
-        <label for="gameSelect">遊戲版本</label>
-        <select id="gameSelect"></select>
-        <label id="fileLabel" class="file disabled" for="fileInput">選擇遊戲檔</label>
-        <input id="fileInput" type="file" disabled />
-        <p id="fileHint"></p>
-        <p id="status" role="status">載入中…</p>
-        <details>
-          <summary>iPad 選不到檔案？</summary>
-          <ul>
-            <li>先在「檔案」App 把遊戲檔搬到「我的 iPad」裡，再回來選。</li>
-            <li>檔案旁邊有雲朵圖示，代表還沒下載。長按它，點「立即下載」，等雲朵消失再選。</li>
-            <li>點「選擇遊戲檔」後，要選「選擇檔案」，不是「照片圖庫」。</li>
-            <li>也可以讓「檔案」App 和 Safari 並排，直接把檔案拖進這個網頁。</li>
-          </ul>
-        </details>
-        <details>
-          <summary>鍵盤操作</summary>
-          <dl>
-            <dt>← →</dt><dd>1P 左、右</dd>
-            <dt>A D</dt><dd>2P 左、右</dd>
-            <dt>C</dt><dd>掃描卡片</dd>
-            <dt>1 或 T</dt><dd>測試（進出機台設定）</dd>
-            <dt>↑ ↓</dt><dd>機台設定的選單</dd>
-            <dt>Z 或 Enter</dt><dd>確定</dd>
-          </dl>
-        </details>
-        <p class="credits">
-          以 <a href="https://github.com/jpd002/Play-">Play!</a> 模擬器修改，非官方版本。<a href="https://github.com/hotdogyong/Play-/tree/feature/arcade-web">原始碼</a>・<a href="License.txt">授權</a>
-        </p>
-      </section>
+        <section id="start">
+          <h1>Play! 街機版</h1>
+          <label for="gameSelect">遊戲版本</label>
+          <select id="gameSelect"></select>
+          <label id="fileLabel" class="file disabled" for="fileInput">選擇遊戲檔</label>
+          <input id="fileInput" type="file" disabled />
+          <p id="fileHint"></p>
+          <p id="status" role="status">載入中…</p>
+          <details>
+            <summary>iPad 選不到檔案？</summary>
+            <ul>
+              <li>先在「檔案」App 把遊戲檔搬到「我的 iPad」裡，再回來選。</li>
+              <li>檔案旁邊有雲朵圖示，代表還沒下載。長按它，點「立即下載」，等雲朵消失再選。</li>
+              <li>點「選擇遊戲檔」後，要選「選擇檔案」，不是「照片圖庫」。</li>
+              <li>也可以讓「檔案」App 和 Safari 並排，直接把檔案拖進這個網頁。</li>
+            </ul>
+          </details>
+          <details>
+            <summary>鍵盤操作</summary>
+            <dl>
+              <dt>← →</dt><dd>1P 左、右</dd>
+              <dt>A D</dt><dd>2P 左、右</dd>
+              <dt>C</dt><dd>用鏡頭掃卡</dd>
+              <dt>1 或 T</dt><dd>測試（進出機台設定）</dd>
+              <dt>↑ ↓</dt><dd>機台設定的選單</dd>
+              <dt>Z 或 Enter</dt><dd>確定</dd>
+            </dl>
+          </details>
+          <p class="credits">
+            以 <a href="https://github.com/jpd002/Play-">Play!</a> 模擬器修改，非官方版本。<a href="https://github.com/hotdogyong/Play-/tree/feature/arcade-web">原始碼</a>・<a href="License.txt">授權</a><br />
+            卡片條碼整理自玩家社群的 <a href="https://docs.google.com/spreadsheets/d/1CbBiaGXh8Kiq20VubqkGdwByh6mY6jTwFGv_XPnkyVM/edit">Animal Kaiser Barcodes</a>
+          </p>
+        </section>
 
-      <section id="scanner" hidden>
-        <video id="scannerVideo" playsinline muted></video>
-        <p id="scannerStatus" role="status"></p>
-        <button id="scannerClose">關閉</button>
-      </section>
+        <section id="scanner" hidden>
+          <video id="scannerVideo" playsinline muted></video>
+          <p id="scannerStatus" role="status"></p>
+          <button id="scannerClose">關閉</button>
+        </section>
+      </div>
+
+      <aside id="cards" aria-label="卡片" hidden>
+        <div id="cardFilters">
+          <input id="cardSearch" type="search" placeholder="搜尋英文名稱或卡號" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="搜尋卡片" />
+          <select id="cardVersion" aria-label="版本"></select>
+          <div id="cardTypes" role="group" aria-label="種類"></div>
+          <p id="cardStatus" role="status"></p>
+        </div>
+        <ul id="cardList"></ul>
+      </aside>
     </main>
 
     <footer id="controls">

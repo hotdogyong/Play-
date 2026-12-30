@@ -203,6 +203,7 @@ function setupInput() {
   // Capture keys before the emulator's own handler, which uses a different layout.
   const onKey = (event) => {
     if (!running || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.target.matches?.("input, select")) return;
     const pressed = event.type === "keydown";
     if (event.code === "KeyC") {
       if (pressed && !event.repeat) toggleScanner();
@@ -352,6 +353,114 @@ function toggleScanner() {
   else closeScanner();
 }
 
+// Card list
+//---------------------------------------------------------------------------
+
+const CARD_TYPES = { A: "動物", S: "強化", M: "奇蹟" };
+const CARD_RARITIES = { U: "Ultra Rare", G: "金卡", S: "銀卡", B: "銅卡", N: "普卡", P: "贈品" };
+const CARD_VERSIONS = {
+  ...Object.fromEntries([8, 7, 6, 5, 4, 3, 2, 1].map((n) => [`E${n}`, `Evolution ${n}`])),
+  ...Object.fromEntries([6, 5, 4, 3, 2, 1].map((n) => [`V${n}`, `第 ${n} 彈`])),
+  P: "贈品卡",
+};
+
+const cards = { all: [], rows: [], type: "all", starred: new Set() };
+
+function sendCard(card, row) {
+  play.sendBarcode(card.c);
+  for (const other of document.querySelectorAll("#cardList .sent")) other.classList.remove("sent");
+  row.querySelector(".card").classList.add("sent");
+  $("cardStatus").textContent = `已刷卡：${card.e}`;
+}
+
+function setStarred(card, star, starred) {
+  if (starred) cards.starred.add(card.c);
+  else cards.starred.delete(card.c);
+  star.setAttribute("aria-pressed", starred);
+  star.setAttribute("aria-label", `${starred ? "取消收藏" : "收藏"} ${card.e}`);
+  star.textContent = starred ? "★" : "☆";
+}
+
+function createCardRow(card) {
+  const row = document.createElement("li");
+  const button = document.createElement("button");
+  button.className = "card";
+  const details = document.createElement("small");
+  details.textContent = [card.n, CARD_TYPES[card.t], CARD_RARITIES[card.r]].filter(Boolean).join("・");
+  button.append(card.e, details);
+  button.addEventListener("click", () => {
+    sendCard(card, row);
+    button.blur();
+  });
+  const star = document.createElement("button");
+  star.className = "star";
+  setStarred(card, star, cards.starred.has(card.c));
+  star.addEventListener("click", () => {
+    setStarred(card, star, !cards.starred.has(card.c));
+    writeSetting("starredCards", JSON.stringify([...cards.starred]));
+    star.blur();
+  });
+  row.append(button, star);
+  return row;
+}
+
+function filterCards() {
+  const words = $("cardSearch").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const version = $("cardVersion").value;
+  let count = 0;
+  cards.all.forEach((card, index) => {
+    const text = `${card.e} ${card.n} ${card.n.replace("-", "")}`.toLowerCase();
+    const visible =
+      (cards.type === "all" || (cards.type === "starred" ? cards.starred.has(card.c) : card.t === cards.type)) &&
+      (version === "" || card.v.includes(version)) &&
+      words.every((word) => text.includes(word));
+    cards.rows[index].hidden = !visible;
+    if (visible) count++;
+  });
+  $("cardStatus").textContent =
+    count !== 0 ? `${count} 張，遊戲要求刷卡時點一下就送出` : cards.type === "starred" ? "還沒有收藏，點卡片右邊的 ☆ 就會加進來" : "找不到符合的卡片";
+  $("cardList").scrollTop = 0;
+}
+
+async function setupCards() {
+  const button = $("cardsButton");
+  button.addEventListener("click", () => {
+    const visible = $("cards").hidden;
+    $("cards").hidden = !visible;
+    button.setAttribute("aria-pressed", visible);
+    button.blur();
+  });
+
+  $("cardVersion").add(new Option("全部版本", ""));
+  for (const [id, name] of Object.entries(CARD_VERSIONS)) $("cardVersion").add(new Option(name, id));
+  $("cardVersion").addEventListener("change", filterCards);
+  $("cardSearch").addEventListener("input", filterCards);
+
+  try {
+    cards.starred = new Set(JSON.parse(readSetting("starredCards", "[]")));
+  } catch {
+    // Start with no starred cards if they can't be read.
+  }
+  cards.type = cards.starred.size !== 0 ? "starred" : "all";
+  for (const [type, name] of Object.entries({ starred: "收藏", all: "全部", ...CARD_TYPES })) {
+    const typeButton = document.createElement("button");
+    typeButton.textContent = name;
+    typeButton.setAttribute("aria-pressed", type === cards.type);
+    typeButton.addEventListener("click", () => {
+      cards.type = type;
+      for (const other of $("cardTypes").children) other.setAttribute("aria-pressed", other === typeButton);
+      filterCards();
+      typeButton.blur();
+    });
+    $("cardTypes").append(typeButton);
+  }
+
+  cards.all = await (await fetch("cards.json")).json();
+  cards.rows = cards.all.map(createCardRow);
+  $("cardList").append(...cards.rows);
+  filterCards();
+}
+
 // Startup
 //---------------------------------------------------------------------------
 
@@ -390,6 +499,7 @@ async function startGame(file) {
     running = true;
     $("start").hidden = true;
     $("scanButton").hidden = false;
+    $("cardsButton").hidden = false;
     prepareScanner();
     navigator.wakeLock?.request("screen").catch(() => {});
   };
@@ -435,6 +545,10 @@ function setupPage() {
     }
   });
   setupInput();
+  setupCards().catch((error) => {
+    console.error(error);
+    $("cardStatus").textContent = "卡片清單載入失敗，請重新整理網頁";
+  });
 }
 
 async function main() {
