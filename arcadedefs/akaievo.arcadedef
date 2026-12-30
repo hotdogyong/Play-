@@ -31,6 +31,16 @@
 	"patches":
 	[
 		{
+			"address": "0x0010278C",
+			"value": "0x1000000F",
+			"description": "Ignore missing IC card"
+		},
+		{
+			"address": "0x001032D0",
+			"value": "0x0",
+			"description": "Ignore missing IC card"
+		},
+		{
 			"address": "0x001021E8",
 			"value": "0x0",
 			"description": "Prevent storing dispenser jammed & no cards"

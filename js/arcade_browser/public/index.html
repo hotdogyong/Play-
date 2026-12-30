@@ -52,14 +52,15 @@
               <dt>← →</dt><dd>1P 左、右</dd>
               <dt>A D</dt><dd>2P 左、右</dd>
               <dt>C</dt><dd>用鏡頭掃卡</dd>
-              <dt>1 或 T</dt><dd>測試（進出機台設定）</dd>
+              <dt>1 或 T</dt><dd>測試（按住時打開機台設定）</dd>
               <dt>↑ ↓</dt><dd>機台設定的選單</dd>
               <dt>Z 或 Enter</dt><dd>確定</dd>
             </dl>
           </details>
           <p class="credits">
             以 <a href="https://github.com/jpd002/Play-">Play!</a> 模擬器修改，非官方版本。<a href="https://github.com/hotdogyong/Play-/tree/feature/arcade-web">原始碼</a>・<a href="License.txt">授權</a><br />
-            卡片條碼整理自玩家社群的 <a href="https://docs.google.com/spreadsheets/d/1CbBiaGXh8Kiq20VubqkGdwByh6mY6jTwFGv_XPnkyVM/edit">Animal Kaiser Barcodes</a>
+            卡片條碼整理自玩家社群的 <a href="https://docs.google.com/spreadsheets/d/1CbBiaGXh8Kiq20VubqkGdwByh6mY6jTwFGv_XPnkyVM/edit">Animal Kaiser Barcodes</a>，
+            台灣譯名與能力值參考 <a href="https://animalkaiser.fandom.com/">Animal Kaiser Wiki</a>（CC BY-SA）與<a href="https://forum.gamer.com.tw/Co.php?bsn=17579&amp;sn=135">巴哈姆特</a>
           </p>
         </section>
 
@@ -72,8 +73,12 @@
 
       <aside id="cards" aria-label="卡片" hidden>
         <div id="cardFilters">
-          <input id="cardSearch" type="search" placeholder="搜尋英文名稱或卡號" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="搜尋卡片" />
-          <select id="cardVersion" aria-label="版本"></select>
+          <input id="cardSearch" type="search" placeholder="搜尋卡片名稱或卡號" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="搜尋卡片" />
+          <div id="cardSelects">
+            <select id="cardOrder" aria-label="排序"></select>
+            <select id="cardRarity" aria-label="稀有度"></select>
+            <select id="cardVersion" aria-label="版本"></select>
+          </div>
           <div id="cardTypes" role="group" aria-label="種類"></div>
           <p id="cardStatus" role="status"></p>
         </div>
@@ -83,7 +88,11 @@
 
     <footer id="controls">
       <div id="service" hidden>
-        <button data-key="Key1">測試</button>
+        <p>
+          點「測試」打開選單，再點一次離開。要改的項目在 <b>GAME OPTIONS</b>：<br />
+          移到項目按「確定」，數字閃爍時用「上」「下」改，再按「確定」。
+        </p>
+        <button data-key="Key1" data-latch>測試</button>
         <button data-key="ArrowUp">上</button>
         <button data-key="ArrowDown">下</button>
         <button data-key="KeyZ">確定</button>

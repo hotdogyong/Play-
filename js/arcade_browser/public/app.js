@@ -158,6 +158,73 @@ const saves = {
   },
 };
 
+// Machine settings
+//---------------------------------------------------------------------------
+
+// All Animal Kaiser games keep the settings of their test menu the same way: a block of data, protected
+// by a checksum, stored twice.
+const MACHINE_SAVE = { size: 0x4eb0, copies: [0, 0x4000], checksum: 0xeac };
+const MACHINE_DEFAULTS = [
+  [0x00, 0x33373356],
+  [0x04, 0x017502bc],
+  [0x08, 1],
+  [0x0c, 1],
+  [0x14, 1],
+  [0x18, 2],
+  [0x1c, 1],
+  [0x24, 1],
+  [0x28, 60],
+  [0x2c, 5],
+  [0x34, 100],
+  [0x38, 1],
+  [0x40, 1],
+  [0x44, 1],
+];
+const FREE_PLAY = 0x10;
+const CARD_DISPENSER = 0x30;
+
+function crc32(data) {
+  let crc = ~0;
+  for (const value of data) {
+    crc ^= value;
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+  }
+  return ~crc >>> 0;
+}
+
+function isMachineSaveValid(data) {
+  if (data?.length !== MACHINE_SAVE.size) return false;
+  const view = new DataView(data.buffer, data.byteOffset);
+  return (
+    view.getUint32(0, true) === MACHINE_DEFAULTS[0][1] &&
+    view.getUint32(MACHINE_SAVE.checksum, true) === crc32(data.subarray(0, MACHINE_SAVE.checksum))
+  );
+}
+
+// Makes the game playable without opening the test menu: no coins needed, and cards come out after a game.
+// This is only done once, what's changed from the test menu afterwards is kept.
+function prepareMachine(game) {
+  const name = `${game.id}.backupram`;
+  const path = `${saves.path}/${name}`;
+  const setting = `machinePrepared-${game.id}`;
+  let data = play.FS.analyzePath(path).exists ? new Uint8Array(play.FS.readFile(path)) : null;
+  if (isMachineSaveValid(data) && readSetting(setting, "") !== "") return;
+  const block = new Uint8Array(MACHINE_SAVE.checksum + 4);
+  const view = new DataView(block.buffer);
+  if (isMachineSaveValid(data)) {
+    block.set(data.subarray(0, block.length));
+  } else {
+    data = new Uint8Array(MACHINE_SAVE.size);
+    for (const [offset, value] of MACHINE_DEFAULTS) view.setUint32(offset, value, true);
+  }
+  view.setUint32(FREE_PLAY, 1, true);
+  view.setUint32(CARD_DISPENSER, 1, true);
+  view.setUint32(MACHINE_SAVE.checksum, crc32(block.subarray(0, MACHINE_SAVE.checksum)), true);
+  for (const offset of MACHINE_SAVE.copies) data.set(block, offset);
+  play.FS.writeFile(path, data);
+  writeSetting(setting, "1");
+}
+
 // Input
 //---------------------------------------------------------------------------
 
@@ -189,6 +256,11 @@ function releaseAllKeys() {
 function setupInput() {
   for (const button of document.querySelectorAll("[data-key]")) {
     const code = button.dataset.key;
+    if (button.dataset.latch !== undefined) {
+      // The test menu only stays open while the switch is on.
+      button.addEventListener("click", () => setKey(code, "latch", !heldKeys.get(code)?.has("latch")));
+      continue;
+    }
     button.addEventListener("pointerdown", (event) => {
       event.preventDefault();
       button.setPointerCapture(event.pointerId);
@@ -357,27 +429,34 @@ function toggleScanner() {
 //---------------------------------------------------------------------------
 
 const CARD_TYPES = { A: "動物", S: "強化", M: "奇蹟" };
-const CARD_RARITIES = { U: "Ultra Rare", G: "金卡", S: "銀卡", B: "銅卡", N: "普卡", P: "贈品" };
+const CARD_RARITIES = { U: "究極卡", G: "金卡", S: "銀卡", B: "銅卡", N: "普卡", P: "贈品卡" };
 const CARD_VERSIONS = {
   ...Object.fromEntries([8, 7, 6, 5, 4, 3, 2, 1].map((n) => [`E${n}`, `Evolution ${n}`])),
   ...Object.fromEntries([6, 5, 4, 3, 2, 1].map((n) => [`V${n}`, `第 ${n} 彈`])),
   P: "贈品卡",
 };
+// The list itself goes from the rarest to the most common cards, and from the strongest to the weakest animals.
+const CARD_ORDERS = {
+  rarity: ["稀有度高到低", () => 0],
+  attack: ["攻擊力高到低", (a, b) => (b.a ?? 0) - (a.a ?? 0) || (b.h ?? 0) - (a.h ?? 0)],
+  health: ["體力高到低", (a, b) => (b.h ?? 0) - (a.h ?? 0) || (b.a ?? 0) - (a.a ?? 0)],
+  number: ["照卡號", (a, b) => "ASM".indexOf(a.t) - "ASM".indexOf(b.t) || (a.n === "") - (b.n === "") || a.n.localeCompare(b.n)],
+};
 
-const cards = { all: [], rows: [], type: "all", starred: new Set() };
+const cards = { all: [], rows: new Map(), type: "all", starred: new Set() };
 
 function sendCard(card, row) {
   play.sendBarcode(card.c);
   for (const other of document.querySelectorAll("#cardList .sent")) other.classList.remove("sent");
   row.querySelector(".card").classList.add("sent");
-  $("cardStatus").textContent = `已刷卡：${card.e}`;
+  $("cardStatus").textContent = `已刷卡：${card.z}`;
 }
 
 function setStarred(card, star, starred) {
   if (starred) cards.starred.add(card.c);
   else cards.starred.delete(card.c);
   star.setAttribute("aria-pressed", starred);
-  star.setAttribute("aria-label", `${starred ? "取消收藏" : "收藏"} ${card.e}`);
+  star.setAttribute("aria-label", `${starred ? "取消收藏" : "收藏"} ${card.z}`);
   star.textContent = starred ? "★" : "☆";
 }
 
@@ -385,9 +464,12 @@ function createCardRow(card) {
   const row = document.createElement("li");
   const button = document.createElement("button");
   button.className = "card";
+  const rarity = document.createElement("span");
+  rarity.className = `rarity rarity-${card.r}`;
+  rarity.textContent = CARD_RARITIES[card.r];
   const details = document.createElement("small");
-  details.textContent = [card.n, CARD_TYPES[card.t], CARD_RARITIES[card.r]].filter(Boolean).join("・");
-  button.append(card.e, details);
+  details.textContent = [card.a && `攻擊 ${card.a}・體力 ${card.h}`, card.n, card.e].filter(Boolean).join("・");
+  button.append(card.z, rarity, details);
   button.addEventListener("click", () => {
     sendCard(card, row);
     button.blur();
@@ -407,18 +489,24 @@ function createCardRow(card) {
 function filterCards() {
   const words = $("cardSearch").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const version = $("cardVersion").value;
-  let count = 0;
-  cards.all.forEach((card, index) => {
-    const text = `${card.e} ${card.n} ${card.n.replace("-", "")}`.toLowerCase();
-    const visible =
+  const rarity = $("cardRarity").value;
+  const visible = cards.all.filter((card) => {
+    const text = `${card.z} ${card.e} ${card.n} ${card.n.replace("-", "")}`.toLowerCase();
+    return (
       (cards.type === "all" || (cards.type === "starred" ? cards.starred.has(card.c) : card.t === cards.type)) &&
       (version === "" || card.v.includes(version)) &&
-      words.every((word) => text.includes(word));
-    cards.rows[index].hidden = !visible;
-    if (visible) count++;
+      (rarity === "" || card.r === rarity) &&
+      words.every((word) => text.includes(word))
+    );
   });
+  visible.sort(CARD_ORDERS[$("cardOrder").value][1]);
+  $("cardList").replaceChildren(...visible.map((card) => cards.rows.get(card)));
   $("cardStatus").textContent =
-    count !== 0 ? `${count} 張，遊戲要求刷卡時點一下就送出` : cards.type === "starred" ? "還沒有收藏，點卡片右邊的 ☆ 就會加進來" : "找不到符合的卡片";
+    visible.length !== 0
+      ? `${visible.length} 張，遊戲要求刷卡時點一下就送出`
+      : cards.type === "starred"
+        ? "還沒有收藏，點卡片右邊的 ☆ 就會加進來"
+        : "找不到符合的卡片";
   $("cardList").scrollTop = 0;
 }
 
@@ -433,7 +521,13 @@ async function setupCards() {
 
   $("cardVersion").add(new Option("全部版本", ""));
   for (const [id, name] of Object.entries(CARD_VERSIONS)) $("cardVersion").add(new Option(name, id));
-  $("cardVersion").addEventListener("change", filterCards);
+  $("cardRarity").add(new Option("全部稀有度", ""));
+  for (const [id, name] of Object.entries(CARD_RARITIES)) $("cardRarity").add(new Option(name, id));
+  for (const [id, [name]] of Object.entries(CARD_ORDERS)) $("cardOrder").add(new Option(name, id));
+  $("cardOrder").value = readSetting("cardOrder", "rarity");
+  if ($("cardOrder").selectedIndex === -1) $("cardOrder").selectedIndex = 0;
+  $("cardOrder").addEventListener("change", () => writeSetting("cardOrder", $("cardOrder").value));
+  for (const id of ["cardVersion", "cardRarity", "cardOrder"]) $(id).addEventListener("change", filterCards);
   $("cardSearch").addEventListener("input", filterCards);
 
   try {
@@ -456,8 +550,7 @@ async function setupCards() {
   }
 
   cards.all = await (await fetch("cards.json")).json();
-  cards.rows = cards.all.map(createCardRow);
-  $("cardList").append(...cards.rows);
+  for (const card of cards.all) cards.rows.set(card, createCardRow(card));
   filterCards();
 }
 
@@ -489,6 +582,7 @@ async function startGame(file) {
   writeSetting("game", game.id);
   setFileInputEnabled(false);
   setStatus("啟動中…");
+  prepareMachine(game);
   play.discImageDevice.file = file;
   play.onArcadeBoot = (errorMessage) => {
     if (errorMessage) {
