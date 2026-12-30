@@ -275,6 +275,18 @@ a {
   outline-offset: -1px;
 }
 
+#cardSelects {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr 1fr;
+  gap: 4px;
+}
+
+#cardSelects select {
+  min-width: 0;
+  padding: 0 4px 0 8px;
+  font-size: 15px;
+}
+
 #cardTypes {
   display: flex;
   gap: 4px;
@@ -326,6 +338,42 @@ a {
   font-size: 14px;
 }
 
+.rarity {
+  margin-left: 8px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--rarity);
+  color: #17181b;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.rarity-U {
+  --rarity: #ff8a80;
+}
+
+.rarity-K {
+  --rarity: #d6a6ff;
+}
+
+.rarity-G {
+  --rarity: #ffc933;
+}
+
+.rarity-S {
+  --rarity: #c9d1dc;
+}
+
+.rarity-B {
+  --rarity: #dc9a66;
+}
+
+.rarity-N,
+.rarity-P {
+  --rarity: #8f98a5;
+}
+
 #cardList .card.sent {
   border-color: var(--accent);
 }
@@ -360,9 +408,18 @@ a {
 
 #service {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: center;
   gap: 8px;
   margin-bottom: 8px;
+}
+
+#service p {
+  margin: 0 8px 0 0;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1.45;
 }
 
 #pads {
