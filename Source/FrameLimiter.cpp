@@ -1,6 +1,10 @@
 #include "FrameLimiter.h"
 #include <cassert>
 #include <thread>
+#include "PerfCounters.h"
+
+//Maximum delay that we'll try to catch up
+constexpr auto MAX_LATENESS = std::chrono::milliseconds(50);
 
 CFrameLimiter::CFrameLimiter()
 {
@@ -8,10 +12,6 @@ CFrameLimiter::CFrameLimiter()
 	timeBeginPeriod(1);
 	m_timer = CreateWaitableTimer(NULL, TRUE, NULL);
 #endif
-	for(uint32 i = 0; i < MAX_FRAMETIMES; i++)
-	{
-		m_frameTimes[i] = std::chrono::microseconds(0);
-	}
 }
 
 CFrameLimiter::~CFrameLimiter()
@@ -25,7 +25,7 @@ CFrameLimiter::~CFrameLimiter()
 void CFrameLimiter::BeginFrame()
 {
 	assert(!m_frameStarted);
-	m_lastFrameTime = std::chrono::high_resolution_clock::now();
+	m_frameStartTime = std::chrono::high_resolution_clock::now();
 	m_frameStarted = true;
 }
 
@@ -33,44 +33,42 @@ void CFrameLimiter::EndFrame()
 {
 	assert(m_frameStarted);
 
-	//Add current frame time to array
-	{
-		auto currentFrameTime = std::chrono::high_resolution_clock::now();
-		auto frameDuration = std::chrono::duration_cast<std::chrono::microseconds>(currentFrameTime - m_lastFrameTime);
-		m_frameTimes[m_frameTimeIndex++] = frameDuration;
-		m_frameTimeIndex %= MAX_FRAMETIMES;
-	}
+	auto currentTime = std::chrono::high_resolution_clock::now();
+	CPerfCounters::Add(CPerfCounters::COUNTER_EMULATION, currentTime - m_frameStartTime);
 
-	//Compute average frame time
-	std::chrono::microseconds averageFrameTime = std::chrono::microseconds(0);
-	for(uint32 i = 0; i < MAX_FRAMETIMES; i++)
+	if(m_minFrameDuration.count() != 0)
 	{
-		averageFrameTime += m_frameTimes[i];
-	}
-	averageFrameTime /= MAX_FRAMETIMES;
+		//Frames are scheduled using absolute times. If we only computed how much time we need to wait from
+		//the duration of the current frame, inaccuracies from the sleep functions would accumulate and we'd always
+		//be running a bit slower than expected. This also allows catching up when a frame takes a bit too long.
+		m_nextFrameTime += m_minFrameDuration;
+		if((m_nextFrameTime + MAX_LATENESS) < currentTime)
+		{
+			//Too late to catch up
+			m_nextFrameTime = currentTime;
+		}
 
-	if(averageFrameTime < m_minFrameDuration)
-	{
-		auto delay = m_minFrameDuration - averageFrameTime;
+		if(currentTime < m_nextFrameTime)
+		{
 #ifdef _WIN32
-		{
-			LARGE_INTEGER ft = {};
-			ft.QuadPart = -static_cast<int64>(delay.count() * 10);
-			SetWaitableTimer(m_timer, &ft, 0, NULL, NULL, 0);
-			WaitForSingleObject(m_timer, INFINITE);
-		}
+			{
+				auto delay = std::chrono::duration_cast<std::chrono::microseconds>(m_nextFrameTime - currentTime);
+				LARGE_INTEGER ft = {};
+				ft.QuadPart = -static_cast<int64>(delay.count() * 10);
+				SetWaitableTimer(m_timer, &ft, 0, NULL, NULL, 0);
+				WaitForSingleObject(m_timer, INFINITE);
+			}
 #elif defined(__APPLE__) || defined(__EMSCRIPTEN__)
-		//Sleeping for the whole delay on some platforms doesn't provide a good enough resolution
-		auto currentTime = std::chrono::high_resolution_clock::now();
-		auto targetTime = currentTime + delay;
-		while(currentTime < targetTime)
-		{
-			std::this_thread::sleep_for(std::chrono::microseconds(250));
-			currentTime = std::chrono::high_resolution_clock::now();
-		}
+			//Sleeping for the whole delay on some platforms doesn't provide a good enough resolution
+			while(currentTime < m_nextFrameTime)
+			{
+				std::this_thread::sleep_for(std::chrono::microseconds(250));
+				currentTime = std::chrono::high_resolution_clock::now();
+			}
 #else
-		std::this_thread::sleep_for(delay);
+			std::this_thread::sleep_until(m_nextFrameTime);
 #endif
+		}
 	}
 	m_frameStarted = false;
 }

@@ -2,6 +2,7 @@
 #include <atomic>
 #include <stdexcept>
 #include <emscripten.h>
+#include "PerfCounters.h"
 
 //Frames sent to the browser's main thread that haven't been presented yet
 static std::atomic<int32> g_pendingFrameCount = 0;
@@ -95,7 +96,11 @@ void CGSH_OpenGLJs::PresentBackbuffer()
 	if(!m_hasThreadContext) return;
 
 	//Skip this frame if the main thread is late
-	if(g_pendingFrameCount >= MAX_PENDING_FRAMES) return;
+	if(g_pendingFrameCount >= MAX_PENDING_FRAMES)
+	{
+		CPerfCounters::Add(CPerfCounters::COUNTER_DROPPED_PRESENT);
+		return;
+	}
 	g_pendingFrameCount++;
 
 	EM_ASM({

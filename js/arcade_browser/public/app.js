@@ -76,26 +76,54 @@ async function ensureIsolated() {
 
 // Same interface as the disc image device of the regular web version.
 class ImageDevice {
+  // The game stops while it's waiting for data, so what comes next is read ahead of time.
+  static READ_AHEAD_COUNT = 2;
+  static MAX_BLOCKS = 8;
+
   constructor(module) {
     this.module = module;
     this.file = null;
     this.done = false;
+    this.blocks = new Map();
+  }
+
+  loadBlock(offset, size) {
+    const key = `${offset}:${size}`;
+    let block = this.blocks.get(key);
+    if (!block) {
+      block = { data: null };
+      block.promise = this.file
+        .slice(offset, offset + size)
+        .arrayBuffer()
+        .then((data) => (block.data = new Uint8Array(data)));
+      // Errors are handled when the data is really needed, try again in that case.
+      block.promise.catch(() => this.blocks.delete(key));
+      this.blocks.set(key, block);
+      if (this.blocks.size > ImageDevice.MAX_BLOCKS) this.blocks.delete(this.blocks.keys().next().value);
+    }
+    return block;
   }
 
   read(address, offset, size) {
     this.done = false;
-    this.file
-      .slice(offset, offset + size)
-      .arrayBuffer()
-      .then((data) => {
-        // The memory might have grown since the last time views on it were created.
-        new Uint8Array(this.module.wasmMemory.buffer).set(new Uint8Array(data), address);
-        this.done = true;
-      })
-      .catch((error) => {
+    const complete = (data) => {
+      // The memory might have grown since the last time views on it were created.
+      new Uint8Array(this.module.wasmMemory.buffer).set(data, address);
+      this.done = true;
+    };
+    const block = this.loadBlock(offset, size);
+    if (block.data) {
+      complete(block.data);
+    } else {
+      block.promise.then(complete).catch((error) => {
         console.error(error);
         showFatalError("讀取遊戲檔失敗，請重新整理網頁，再選一次檔案。");
       });
+    }
+    for (let i = 1; i <= ImageDevice.READ_AHEAD_COUNT; i++) {
+      const nextOffset = offset + i * size;
+      if (nextOffset < this.file.size) this.loadBlock(nextOffset, Math.min(size, this.file.size - nextOffset));
+    }
   }
 
   isDone() {
@@ -572,6 +600,106 @@ async function setupCards() {
   filterCards();
 }
 
+// Performance
+//---------------------------------------------------------------------------
+
+const FRAMES_PER_SECOND = 60;
+const PERF_HISTORY_LENGTH = 180;
+const PERF_SLOWEST_COUNT = 5;
+
+const PERF_COLUMNS = [
+  ["時間", (sample) => sample.time.toLocaleTimeString("zh-TW", { hour12: false })],
+  ["速度", (sample) => `${Math.round(sample.speed * 100)}%`],
+  ["畫面", (sample) => Math.round(sample.fps)],
+  ["最久一格", (sample) => `${sample.counters.emulation.maxTime.toFixed(0)} ms`],
+  ["模擬", (sample) => formatFrameTime(sample, sample.counters.emulation.time - sample.counters.gsWait.time)],
+  ["等繪圖", (sample) => formatFrameTime(sample, sample.counters.gsWait.time)],
+  ["繪圖", (sample) => formatFrameTime(sample, sample.counters.gs.time)],
+  ["繪圖次數", (sample) => Math.round(sample.drawCalls / Math.max(sample.counters.emulation.count, 1))],
+  ["貼圖", (sample) => formatEvents(sample.counters.textureUpload)],
+  ["新程式", (sample) => formatEvents(sample.counters.blockCompile)],
+  ["新效果", (sample) => `${sample.counters.pipeline.count}・${formatEvents(sample.counters.shaderCompile)}`],
+  ["讀檔", (sample) => formatEvents(sample.counters.discRead)],
+  ["略過", (sample) => sample.counters.droppedPresent.count],
+];
+
+const perf = { history: [], lastTime: 0, pipelines: "" };
+
+function formatFrameTime(sample, time) {
+  return (Math.max(time, 0) / Math.max(sample.counters.emulation.count, 1)).toFixed(1);
+}
+
+function formatEvents(counter) {
+  return counter.count === 0 ? "0" : `${counter.count}／${Math.round(counter.time)} ms`;
+}
+
+// How much time was lost, in milliseconds.
+function perfSeverity(sample) {
+  return Math.max((1 - sample.speed) * 1000, sample.counters.emulation.maxTime - 1000 / FRAMES_PER_SECOND);
+}
+
+function showPerf() {
+  const slowest = [...perf.history].sort((a, b) => perfSeverity(b) - perfSeverity(a)).slice(0, PERF_SLOWEST_COUNT);
+  const createRow = (sample) => {
+    const row = document.createElement("tr");
+    for (const [, format] of PERF_COLUMNS) row.insertCell().textContent = format(sample);
+    return row;
+  };
+  $("perfNow").replaceChildren(...perf.history.slice(-1).map(createRow));
+  $("perfSlowest").replaceChildren(...slowest.map(createRow));
+}
+
+function updatePerf() {
+  const now = performance.now();
+  const elapsed = (now - perf.lastTime) / 1000;
+  perf.lastTime = now;
+  const frames = play.getFrames();
+  const drawCalls = play.getDrawCalls();
+  const counters = play.fetchPerfCounters();
+  play.clearStats();
+  $("fps").hidden = !running;
+  if (!running || document.hidden) return;
+
+  const fps = frames / elapsed;
+  $("fps").textContent = `${Math.round(fps)} 畫面/秒`;
+  perf.history.push({ time: new Date(), fps, speed: counters.emulation.count / elapsed / FRAMES_PER_SECOND, drawCalls, counters });
+  if (perf.history.length > PERF_HISTORY_LENGTH) perf.history.shift();
+  if (!$("perf").hidden) showPerf();
+}
+
+// Browsers need some time to get ready to draw something the first time, which makes the game stutter.
+// Remember what has been needed so far to get it done before the game starts the next time.
+function storePipelines() {
+  const pipelines = play.getPipelines();
+  if (pipelines === "" || pipelines === perf.pipelines) return;
+  perf.pipelines = pipelines;
+  writeSetting("pipelines1", pipelines);
+}
+
+function setupPerf() {
+  $("perfColumns").append(
+    ...PERF_COLUMNS.map(([name]) => {
+      const cell = document.createElement("th");
+      cell.scope = "col";
+      cell.textContent = name;
+      return cell;
+    })
+  );
+  $("perfSlowestTitle").colSpan = PERF_COLUMNS.length;
+  $("fps").addEventListener("click", () => {
+    const visible = $("perf").hidden;
+    $("perf").hidden = !visible;
+    $("fps").setAttribute("aria-pressed", visible);
+    if (visible) showPerf();
+    $("fps").blur();
+  });
+
+  play.preparePipelines(readSetting("pipelines1", ""));
+  perf.lastTime = performance.now();
+  setInterval(updatePerf, 1000);
+  setInterval(storePipelines, 3000);
+}
+
 // Startup
 //---------------------------------------------------------------------------
 
@@ -691,15 +819,7 @@ async function main() {
     updateCoinButton();
   }, 3000);
 
-  let lastTime = performance.now();
-  setInterval(() => {
-    const now = performance.now();
-    const frames = play.getFrames();
-    play.clearStats();
-    $("fps").textContent = running ? `${Math.round((frames * 1000) / (now - lastTime))} 畫面/秒` : "";
-    lastTime = now;
-  }, 1000);
-
+  setupPerf();
   setFileInputEnabled(true);
   setStatus("");
 }

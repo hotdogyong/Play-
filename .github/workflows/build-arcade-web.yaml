@@ -22,6 +22,12 @@ jobs:
       with:
         submodules: recursive
         fetch-depth: 0
+    - name: Set Compiler Options
+      # Exceptions implemented in JavaScript are slow, and vector instructions are needed to convert textures quickly.
+      # Everything has to use the same options, including the dependencies.
+      run: |
+        sed -i 's/ -fexceptions"/ -fwasm-exceptions -msimd128"/' deps/Dependencies/cmake-modules/Header.cmake deps/CodeGen/CMakeLists.txt
+        test "$(grep -l -e '-fwasm-exceptions' deps/Dependencies/cmake-modules/Header.cmake deps/CodeGen/CMakeLists.txt | wc -l)" = 2
     - name: Generate CMake Project
       run: emcmake cmake --preset wasm-ninja
     - name: Build
@@ -34,3 +40,38 @@ jobs:
         name: arcade_web
         if-no-files-found: error
         path: site
+
+  # Makes sure that what's displayed is the same as with the version that's online.
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v7
+    - name: Checkout Online Version
+      uses: actions/checkout@v7
+      with:
+        ref: gh-pages
+        path: reference
+    - name: Download Site
+      uses: actions/download-artifact@v8
+      with:
+        name: arcade_web
+        path: site
+    - name: Build Test Program
+      run: |
+        docker run --rm -v "$PWD/js/arcade_browser/test:/work" -w /work ghcr.io/ps2dev/ps2dev:latest sh -c '
+          mips64r5900el-ps2-elf-gcc -std=gnu99 -O2 -G0 -D_EE -I$PS2SDK/ee/include -I$PS2SDK/common/include \
+            -T$PS2SDK/ee/startup/linkfile -L$PS2SDK/ee/lib -o gs_states.elf gs_states.c'
+    - name: Compare
+      working-directory: js/arcade_browser/test
+      run: |
+        npm install --no-save playwright pixelmatch pngjs
+        npx playwright install --with-deps chromium
+        node compare.mjs gs_states.elf ../../../reference ../../../site results
+    - name: Upload Results
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: comparison
+        path: js/arcade_browser/test/results

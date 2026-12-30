@@ -454,6 +454,7 @@ set(COMMON_SRC_FILES
 	MA_MIPSIV_Templates.cpp
 	MailBox.cpp
 	MailBox.h
+	PerfCounters.h
 	MemoryMap.cpp
 	MemoryMap.h
 	MemoryUtils.cpp

@@ -1,4 +1,5 @@
 #include <cstdio>
+#include <sstream>
 #include <emscripten.h>
 #include <emscripten/bind.h>
 #include "Ps2VmJs.h"
@@ -10,6 +11,8 @@
 #include "ui_shared/ArcadeUtils.h"
 #include "DefaultAppConfig.h"
 #include "PathUtils.h"
+#include "PerfCounters.h"
+#include "string_format.h"
 
 CPs2VmJs* g_virtualMachine = nullptr;
 CGSHandler::NewFrameEvent::Connection g_gsNewFrameConnection;
@@ -180,6 +183,65 @@ std::string getArcadeSavesPath()
 	return path.string();
 }
 
+//Everything that the GPU driver had to build so far, as a list of hexadecimal values separated by spaces
+std::string getPipelines()
+{
+	auto gsHandler = static_cast<CGSH_OpenGLJs*>(g_virtualMachine->GetGSHandler());
+	std::string result;
+	for(auto pipelineKey : gsHandler->GetPipelineKeys())
+	{
+		if(!result.empty()) result += " ";
+		result += string_format("%llx", pipelineKey);
+	}
+	return result;
+}
+
+void preparePipelines(std::string pipelines)
+{
+	CGSH_OpenGL::PipelineKeyArray pipelineKeys;
+	std::stringstream stream(pipelines);
+	uint64 pipelineKey = 0;
+	while(stream >> std::hex >> pipelineKey)
+	{
+		pipelineKeys.push_back(pipelineKey);
+	}
+	auto gsHandler = static_cast<CGSH_OpenGLJs*>(g_virtualMachine->GetGSHandler());
+	gsHandler->PreparePipelines(pipelineKeys);
+}
+
+//Returns what happened since the last call. Times are in milliseconds.
+emscripten::val fetchPerfCounters()
+{
+	static const std::pair<const char*, CPerfCounters::COUNTER> counters[] =
+	    {
+	        {"emulation", CPerfCounters::COUNTER_EMULATION},
+	        {"gs", CPerfCounters::COUNTER_GS},
+	        {"gsWait", CPerfCounters::COUNTER_GS_WAIT},
+	        {"blockCompile", CPerfCounters::COUNTER_BLOCK_COMPILE},
+	        {"shaderCompile", CPerfCounters::COUNTER_SHADER_COMPILE},
+	        {"pipeline", CPerfCounters::COUNTER_PIPELINE},
+	        {"textureUpload", CPerfCounters::COUNTER_TEXTURE_UPLOAD},
+	        {"discRead", CPerfCounters::COUNTER_DISC_READ},
+	        {"droppedPresent", CPerfCounters::COUNTER_DROPPED_PRESENT},
+	    };
+	auto result = emscripten::val::object();
+	for(const auto& [name, counter] : counters)
+	{
+		auto value = CPerfCounters::Fetch(counter);
+		auto item = emscripten::val::object();
+		item.set("count", value.count);
+		item.set("time", static_cast<double>(value.totalTime) / 1000.0);
+		item.set("maxTime", static_cast<double>(value.maxTime) / 1000.0);
+		result.set(name, item);
+	}
+	return result;
+}
+
+int getDrawCalls()
+{
+	return CStatsManager::GetInstance().GetDrawCalls();
+}
+
 int getFrames()
 {
 	return CStatsManager::GetInstance().GetFrames();
@@ -202,6 +264,10 @@ EMSCRIPTEN_BINDINGS(Play)
 	function("insertCoin", &insertCoin);
 	function("getArcadeSavesPath", &getArcadeSavesPath);
 	function("notifyFramePresented", &CGSH_OpenGLJs::NotifyFramePresented);
+	function("getPipelines", &getPipelines);
+	function("preparePipelines", &preparePipelines);
+	function("fetchPerfCounters", &fetchPerfCounters);
+	function("getDrawCalls", &getDrawCalls);
 	function("getFrames", &getFrames);
 	function("clearStats", &clearStats);
 }

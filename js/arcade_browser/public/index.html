@@ -15,7 +15,7 @@
   </head>
   <body>
     <header id="toolbar">
-      <span id="fps" aria-label="每秒畫面數"></span>
+      <button id="fps" aria-pressed="false" title="卡頓紀錄" hidden></button>
       <span class="spacer"></span>
       <button id="coinButton" hidden>投幣</button>
       <button id="cardsButton" class="primary" aria-pressed="false" hidden>卡片</button>
@@ -75,6 +75,21 @@
           <video id="scannerVideo" playsinline muted></video>
           <p id="scannerStatus" role="status"></p>
           <button id="scannerClose">關閉</button>
+        </section>
+
+        <section id="perf" aria-label="卡頓紀錄" hidden>
+          <table>
+            <thead>
+              <tr id="perfColumns"></tr>
+            </thead>
+            <tbody id="perfNow"></tbody>
+            <tbody>
+              <tr>
+                <th id="perfSlowestTitle" scope="rowgroup">最近 3 分鐘最卡的幾秒</th>
+              </tr>
+            </tbody>
+            <tbody id="perfSlowest"></tbody>
+          </table>
         </section>
       </div>
 

@@ -1,7 +1,9 @@
 #pragma once
 
 #include <list>
+#include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 #include "../GSHandler.h"
 #include "../GsDebuggerInterface.h"
 #include "../GsCachedArea.h"
@@ -53,6 +55,12 @@ public:
 	int GetFramebufferScale() override;
 
 	const VERTEX* GetInputVertices() const override;
+
+	//Drivers usually finish building a shader when it's used for the first time with a specific set of
+	//states, which can take a while. Keys obtained from a previous session can be used to get that done ahead of time.
+	typedef std::vector<uint64> PipelineKeyArray;
+	PipelineKeyArray GetPipelineKeys();
+	void PreparePipelines(const PipelineKeyArray&);
 
 protected:
 	void PalCache_Flush();
@@ -247,6 +255,9 @@ private:
 		bool m_resolveNeeded = false;
 		Framework::OpenGl::CRenderbuffer m_colorBufferMs;
 
+		//Depth buffer that's currently attached to m_framebuffer
+		GLuint m_attachedDepthbuffer = 0;
+
 		CGsCachedArea m_cachedArea;
 	};
 	typedef std::shared_ptr<CFramebuffer> FramebufferPtr;
@@ -348,6 +359,13 @@ private:
 
 	void FlushVertexBuffer();
 	void DoRenderPass();
+	uint64 GetCurrentPipelineKey() const;
+	void TrackPipeline();
+	void PreparePipelinesImpl(const PipelineKeyArray&);
+	template <typename ValueType>
+	void UpdateRenderState(ValueType&, ValueType, uint32);
+	void BindTexture0Sampler();
+	void ResetTexture0Sampler();
 #ifdef GLES_COMPATIBILITY
 	bool IsSamplingRenderTarget() const;
 	void UpdateFeedbackTexture();
@@ -473,15 +491,50 @@ private:
 		GLSTATE_FRAMEBUFFER = 0x0100,
 		GLSTATE_VIEWPORT = 0x0200,
 		GLSTATE_DEPTHTEST = 0x0400,
+		GLSTATE_PRIM_BUFFERS = 0x0800,
+		GLSTATE_PALETTE = 0x1000,
 	};
 
 	ShaderMap m_shaders;
+
+	//Layout of the keys: 48 bits for the shader caps, the rest for the states
+	enum PIPELINE_KEY : uint64
+	{
+		PIPELINE_KEY_SHADERCAPS_MASK = (1ULL << 48) - 1,
+		PIPELINE_KEY_ALPHA_SHIFT = 48,
+		PIPELINE_KEY_ALPHA_FIX_ONE = 1ULL << 56,
+		PIPELINE_KEY_BLEND = 1ULL << 57,
+		PIPELINE_KEY_COLORMASK_R = 1ULL << 58,
+		PIPELINE_KEY_COLORMASK_G = 1ULL << 59,
+		PIPELINE_KEY_COLORMASK_B = 1ULL << 60,
+		PIPELINE_KEY_COLORMASK_A = 1ULL << 61,
+	};
+	std::mutex m_pipelineKeysMutex;
+	std::unordered_set<uint64> m_pipelineKeys;
+	uint64 m_lastPipelineKey = ~0ULL;
 	RENDERSTATE m_renderState;
 	uint32 m_validGlState = 0;
 	VERTEXPARAMS m_vertexParams;
 	FRAGMENTPARAMS m_fragmentParams;
 	Framework::OpenGl::CBuffer m_vertexParamsBuffer;
 	Framework::OpenGl::CBuffer m_fragmentParamsBuffer;
+
+	//Current contents of the uniform buffers
+	VERTEXPARAMS m_uploadedVertexParams;
+	FRAGMENTPARAMS m_uploadedFragmentParams;
+	bool m_vertexParamsUploaded = false;
+	bool m_fragmentParamsUploaded = false;
+
+#ifdef GLES_COMPATIBILITY
+	//One sampler for every combination of filtering and wrapping modes
+	enum
+	{
+		MAX_SAMPLERS = 16,
+	};
+	GLuint m_samplers[MAX_SAMPLERS] = {};
+	GLuint m_boundSampler0 = 0;
+#endif
+
 	VertexBuffer m_vertexBuffer;
 
 	//If GPU has framebuffer fetch extension, some things will be done

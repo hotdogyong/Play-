@@ -7,6 +7,7 @@
 #include "../GsPixelFormats.h"
 #include "../GsTransferRange.h"
 #include "GSH_OpenGL.h"
+#include "../../PerfCounters.h"
 
 #ifdef USE_DUALSOURCE_BLENDING
 //Dual source blending constants
@@ -16,6 +17,11 @@
 //Standard blending constants
 #define BLEND_SRC_ALPHA GL_SRC_ALPHA
 #define BLEND_ONE_MINUS_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+#endif
+
+//Not supported by WebGL, using it only generates errors
+#ifndef __EMSCRIPTEN__
+#define HAS_TEXTURE_SWIZZLE
 #endif
 
 #define NUM_SAMPLES 8
@@ -109,6 +115,13 @@ void CGSH_OpenGL::ReleaseImpl()
 	m_primVertexArray.Reset();
 	m_vertexParamsBuffer.Reset();
 	m_fragmentParamsBuffer.Reset();
+	m_vertexParamsUploaded = false;
+	m_fragmentParamsUploaded = false;
+#ifdef GLES_COMPATIBILITY
+	glDeleteSamplers(MAX_SAMPLERS, m_samplers);
+	memset(m_samplers, 0, sizeof(m_samplers));
+	m_boundSampler0 = 0;
+#endif
 }
 
 void CGSH_OpenGL::ResetImpl()
@@ -206,11 +219,14 @@ void CGSH_OpenGL::FlipImpl(const DISPLAY_INFO& dispInfo)
 
 		glActiveTexture(GL_TEXTURE0);
 		glBindTexture(GL_TEXTURE_2D, framebuffer->m_texture);
+		ResetTexture0Sampler();
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+#ifdef HAS_TEXTURE_SWIZZLE
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R, GL_RED);
+#endif
 
 		glUseProgram(*m_presentProgram);
 
@@ -270,6 +286,8 @@ void CGSH_OpenGL::NotifyPreferencesChangedImpl()
 	PalCache_Flush();
 	m_framebuffers.clear();
 	m_depthbuffers.clear();
+	m_renderState.isValid = false;
+	m_validGlState = 0;
 	CGSHandler::NotifyPreferencesChangedImpl();
 }
 
@@ -503,6 +521,8 @@ Framework::OpenGl::ProgramPtr CGSH_OpenGL::GetShaderFromCaps(const SHADERCAPS& s
 	auto shaderIterator = m_shaders.find(shaderCaps);
 	if(shaderIterator == m_shaders.end())
 	{
+		CPerfTimer perfTimer(CPerfCounters::COUNTER_SHADER_COMPILE);
+
 		auto shader = GenerateShader(shaderCaps);
 
 		glUseProgram(*shader);
@@ -538,6 +558,127 @@ Framework::OpenGl::ProgramPtr CGSH_OpenGL::GetShaderFromCaps(const SHADERCAPS& s
 		shaderIterator = m_shaders.find(shaderCaps);
 	}
 	return shaderIterator->second;
+}
+
+uint64 CGSH_OpenGL::GetCurrentPipelineKey() const
+{
+	auto alpha = make_convertible<ALPHA>(m_renderState.alphaReg);
+	uint64 key = static_cast<ShaderCapsInt>(m_renderState.shaderCaps);
+	assert((key & ~PIPELINE_KEY_SHADERCAPS_MASK) == 0);
+	if(m_renderState.blendEnabled)
+	{
+		key |= PIPELINE_KEY_BLEND;
+		key |= (m_renderState.alphaReg & 0xFF) << PIPELINE_KEY_ALPHA_SHIFT;
+		//Some blending functions are simplified for this value
+		if(alpha.nFix == 0x80) key |= PIPELINE_KEY_ALPHA_FIX_ONE;
+	}
+	if(m_renderState.colorMaskR) key |= PIPELINE_KEY_COLORMASK_R;
+	if(m_renderState.colorMaskG) key |= PIPELINE_KEY_COLORMASK_G;
+	if(m_renderState.colorMaskB) key |= PIPELINE_KEY_COLORMASK_B;
+	if(m_renderState.colorMaskA) key |= PIPELINE_KEY_COLORMASK_A;
+	return key;
+}
+
+void CGSH_OpenGL::TrackPipeline()
+{
+	auto pipelineKey = GetCurrentPipelineKey();
+	if(pipelineKey == m_lastPipelineKey) return;
+	m_lastPipelineKey = pipelineKey;
+
+	std::lock_guard pipelineKeysLock(m_pipelineKeysMutex);
+	if(m_pipelineKeys.insert(pipelineKey).second)
+	{
+		CPerfCounters::Add(CPerfCounters::COUNTER_PIPELINE);
+	}
+}
+
+CGSH_OpenGL::PipelineKeyArray CGSH_OpenGL::GetPipelineKeys()
+{
+	std::lock_guard pipelineKeysLock(m_pipelineKeysMutex);
+	return PipelineKeyArray(m_pipelineKeys.begin(), m_pipelineKeys.end());
+}
+
+void CGSH_OpenGL::PreparePipelines(const PipelineKeyArray& pipelineKeys)
+{
+	SendGSCall([this, pipelineKeys]() { PreparePipelinesImpl(pipelineKeys); });
+}
+
+void CGSH_OpenGL::PreparePipelinesImpl(const PipelineKeyArray& pipelineKeys)
+{
+	if(pipelineKeys.empty()) return;
+
+	FlushVertexBuffer();
+
+	//Draw something that doesn't cover any pixel with every shader and state combination
+	//to make sure that the driver will have everything it needs before the game starts using them.
+	constexpr uint32 targetSize = 64;
+	CFramebuffer framebuffer(0, targetSize, targetSize, PSMCT32, 1, m_multisampleEnabled);
+	CDepthbuffer depthbuffer(0, targetSize, targetSize, PSMZ32, 1, m_multisampleEnabled);
+
+	glBindFramebuffer(GL_FRAMEBUFFER, framebuffer.m_framebuffer);
+	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depthbuffer.m_depthBuffer);
+	glViewport(0, 0, targetSize, targetSize);
+	glDisable(GL_SCISSOR_TEST);
+	glEnable(GL_DEPTH_TEST);
+	glDepthMask(GL_TRUE);
+
+	VERTEXPARAMS vertexParams = {};
+	glBindBuffer(GL_UNIFORM_BUFFER, m_vertexParamsBuffer);
+	glBufferData(GL_UNIFORM_BUFFER, sizeof(VERTEXPARAMS), &vertexParams, GL_STREAM_DRAW);
+	m_vertexParamsUploaded = false;
+
+	FRAGMENTPARAMS fragmentParams = {};
+	glBindBuffer(GL_UNIFORM_BUFFER, m_fragmentParamsBuffer);
+	glBufferData(GL_UNIFORM_BUFFER, sizeof(FRAGMENTPARAMS), &fragmentParams, GL_STREAM_DRAW);
+	m_fragmentParamsUploaded = false;
+
+	glBindBufferBase(GL_UNIFORM_BUFFER, 0, m_vertexParamsBuffer);
+	glBindBufferBase(GL_UNIFORM_BUFFER, 1, m_fragmentParamsBuffer);
+
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, 0);
+
+	PRIM_VERTEX vertices[3] = {};
+	glBindVertexArray(m_primVertexArray);
+	glBindBuffer(GL_ARRAY_BUFFER, m_primBuffer);
+	glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STREAM_DRAW);
+
+	for(auto pipelineKey : pipelineKeys)
+	{
+		auto shaderCaps = make_convertible<SHADERCAPS>(pipelineKey & PIPELINE_KEY_SHADERCAPS_MASK);
+		auto shader = GetShaderFromCaps(shaderCaps);
+		glUseProgram(*shader);
+
+		if(pipelineKey & PIPELINE_KEY_BLEND)
+		{
+			auto alpha = make_convertible<ALPHA>((pipelineKey >> PIPELINE_KEY_ALPHA_SHIFT) & 0xFF);
+			alpha.nFix = (pipelineKey & PIPELINE_KEY_ALPHA_FIX_ONE) ? 0x80 : 0x40;
+			SetupBlendingFunction(alpha);
+			glEnable(GL_BLEND);
+		}
+		else
+		{
+			glDisable(GL_BLEND);
+		}
+
+		glColorMask(
+		    (pipelineKey & PIPELINE_KEY_COLORMASK_R) ? GL_TRUE : GL_FALSE,
+		    (pipelineKey & PIPELINE_KEY_COLORMASK_G) ? GL_TRUE : GL_FALSE,
+		    (pipelineKey & PIPELINE_KEY_COLORMASK_B) ? GL_TRUE : GL_FALSE,
+		    (pipelineKey & PIPELINE_KEY_COLORMASK_A) ? GL_TRUE : GL_FALSE);
+
+		glDrawArrays(GL_TRIANGLES, 0, 3);
+
+		std::lock_guard pipelineKeysLock(m_pipelineKeysMutex);
+		m_pipelineKeys.insert(pipelineKey);
+	}
+	CHECKGLERROR();
+
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	glFlush();
+
+	m_renderState.isValid = false;
+	m_validGlState = 0;
 }
 
 void CGSH_OpenGL::SetRenderingContext(uint64 primReg)
@@ -582,7 +723,7 @@ void CGSH_OpenGL::SetRenderingContext(uint64 primReg)
 	if(m_renderState.isValid)
 	{
 		if(m_renderState.isTextureStateValid && m_renderState.isFramebufferStateValid &&
-		   (static_cast<uint32>(m_renderState.shaderCaps) == static_cast<uint32>(shaderCaps)) &&
+		   (static_cast<ShaderCapsInt>(m_renderState.shaderCaps) == static_cast<ShaderCapsInt>(shaderCaps)) &&
 		   (m_renderState.primReg == primReg) &&
 		   (m_renderState.alphaReg == alphaReg) &&
 		   (m_renderState.testReg == testReg) &&
@@ -608,7 +749,7 @@ void CGSH_OpenGL::SetRenderingContext(uint64 primReg)
 	//--------------------------------------------------------
 	uint64 prevPrimValue = m_renderState.isValid ? m_renderState.primReg : 0;
 	auto prevPrim = make_convertible<PRMODE>(prevPrimValue);
-	bool shaderChanged = !m_renderState.isValid || (static_cast<uint32>(m_renderState.shaderCaps) != static_cast<uint32>(shaderCaps));
+	bool shaderChanged = !m_renderState.isValid || (static_cast<ShaderCapsInt>(m_renderState.shaderCaps) != static_cast<ShaderCapsInt>(shaderCaps));
 	bool primChanged = !m_renderState.isValid || (m_renderState.primReg != primReg);
 	bool blendEnableChanged = primChanged && !m_hasFramebufferFetchExtension && ((!m_renderState.isValid) || (prevPrim.nAlpha != prim.nAlpha));
 	bool alphaChanged = !m_renderState.isValid || (m_renderState.alphaReg != alphaReg);
@@ -640,8 +781,7 @@ void CGSH_OpenGL::SetRenderingContext(uint64 primReg)
 	{
 		if(!m_hasFramebufferFetchExtension)
 		{
-			m_renderState.blendEnabled = ((prim.nAlpha != 0) && m_alphaBlendingEnabled) ? GL_TRUE : GL_FALSE;
-			m_validGlState &= ~GLSTATE_BLEND;
+			UpdateRenderState(m_renderState.blendEnabled, (prim.nAlpha != 0) && m_alphaBlendingEnabled, GLSTATE_BLEND);
 		}
 	}
 
@@ -925,8 +1065,7 @@ void CGSH_OpenGL::SetupTestFunctions(uint64 testReg)
 	m_fragmentParams.alphaRef = test.nAlphaRef;
 	m_validGlState &= ~GLSTATE_FRAGMENT_PARAMS;
 
-	m_renderState.depthTest = (test.nDepthEnabled != 0) && m_depthTestingEnabled;
-	m_validGlState &= ~GLSTATE_DEPTHTEST;
+	UpdateRenderState(m_renderState.depthTest, (test.nDepthEnabled != 0) && m_depthTestingEnabled, GLSTATE_DEPTHTEST);
 
 	if(test.nDepthEnabled)
 	{
@@ -966,8 +1105,7 @@ void CGSH_OpenGL::SetupDepthBuffer(uint64 zbufReg, uint64 testReg)
 	{
 		depthWriteEnabled = false;
 	}
-	m_renderState.depthMask = depthWriteEnabled;
-	m_validGlState &= ~GLSTATE_DEPTHMASK;
+	UpdateRenderState(m_renderState.depthMask, depthWriteEnabled, GLSTATE_DEPTHMASK);
 }
 
 void CGSH_OpenGL::SetupFramebuffer(uint64 frameReg, uint64 zbufReg, uint64 scissorReg, uint64 testReg)
@@ -1002,11 +1140,10 @@ void CGSH_OpenGL::SetupFramebuffer(uint64 frameReg, uint64 zbufReg, uint64 sciss
 		}
 	}
 
-	m_renderState.colorMaskR = r;
-	m_renderState.colorMaskG = g;
-	m_renderState.colorMaskB = b;
-	m_renderState.colorMaskA = a;
-	m_validGlState &= ~GLSTATE_COLORMASK;
+	UpdateRenderState(m_renderState.colorMaskR, r, GLSTATE_COLORMASK);
+	UpdateRenderState(m_renderState.colorMaskG, g, GLSTATE_COLORMASK);
+	UpdateRenderState(m_renderState.colorMaskB, b, GLSTATE_COLORMASK);
+	UpdateRenderState(m_renderState.colorMaskA, a, GLSTATE_COLORMASK);
 
 	//Check if we're drawing into a buffer that's been used for depth before
 	{
@@ -1022,6 +1159,7 @@ void CGSH_OpenGL::SetupFramebuffer(uint64 frameReg, uint64 zbufReg, uint64 sciss
 		framebuffer = FramebufferPtr(new CFramebuffer(frame.GetBasePtr(), frame.GetWidth(), FRAMEBUFFER_HEIGHT, frame.nPsm, m_fbScale, m_multisampleEnabled));
 		m_framebuffers.push_back(framebuffer);
 		PopulateFramebuffer(framebuffer);
+		m_validGlState &= ~GLSTATE_FRAMEBUFFER;
 	}
 
 	CommitFramebufferDirtyPages(framebuffer, scissor.scay0, scissor.scay1);
@@ -1035,10 +1173,18 @@ void CGSH_OpenGL::SetupFramebuffer(uint64 frameReg, uint64 zbufReg, uint64 sciss
 
 	assert(framebuffer->m_width == depthbuffer->m_width);
 
-	glBindFramebuffer(GL_FRAMEBUFFER, framebuffer->m_framebuffer);
+	if(((m_validGlState & GLSTATE_FRAMEBUFFER) == 0) || (m_renderState.framebufferHandle != framebuffer->m_framebuffer))
+	{
+		glBindFramebuffer(GL_FRAMEBUFFER, framebuffer->m_framebuffer);
+	}
 
-	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depthbuffer->m_depthBuffer);
-	CHECKGLERROR();
+	//Changing attachments is costly, some drivers will start a new render pass even if it's the same buffer
+	if(framebuffer->m_attachedDepthbuffer != depthbuffer->m_depthBuffer)
+	{
+		glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depthbuffer->m_depthBuffer);
+		CHECKGLERROR();
+		framebuffer->m_attachedDepthbuffer = depthbuffer->m_depthBuffer;
+	}
 
 	assert(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE);
 
@@ -1051,9 +1197,8 @@ void CGSH_OpenGL::SetupFramebuffer(uint64 frameReg, uint64 zbufReg, uint64 sciss
 	//to resolve samples at some point if multisampling is enabled
 	framebuffer->m_resolveNeeded = true;
 
-	m_renderState.viewportWidth = framebuffer->m_width;
-	m_renderState.viewportHeight = framebuffer->m_height;
-	m_validGlState &= ~GLSTATE_VIEWPORT;
+	UpdateRenderState<GLsizei>(m_renderState.viewportWidth, framebuffer->m_width, GLSTATE_VIEWPORT);
+	UpdateRenderState<GLsizei>(m_renderState.viewportHeight, framebuffer->m_height, GLSTATE_VIEWPORT);
 
 	float projWidth = static_cast<float>(framebuffer->m_width);
 	float projHeight = static_cast<float>(framebuffer->m_height);
@@ -1068,11 +1213,10 @@ void CGSH_OpenGL::SetupFramebuffer(uint64 frameReg, uint64 zbufReg, uint64 sciss
 	m_vertexParams.projMatrix[13] += sampleOffset / (projHeight * m_fbScale);
 	m_validGlState &= ~GLSTATE_VERTEX_PARAMS;
 
-	m_renderState.scissorX = scissor.scax0;
-	m_renderState.scissorY = scissor.scay0;
-	m_renderState.scissorWidth = scissor.scax1 - scissor.scax0 + 1;
-	m_renderState.scissorHeight = scissor.scay1 - scissor.scay0 + 1;
-	m_validGlState &= ~GLSTATE_SCISSOR;
+	UpdateRenderState<GLint>(m_renderState.scissorX, scissor.scax0, GLSTATE_SCISSOR);
+	UpdateRenderState<GLint>(m_renderState.scissorY, scissor.scay0, GLSTATE_SCISSOR);
+	UpdateRenderState<GLsizei>(m_renderState.scissorWidth, scissor.scax1 - scissor.scax0 + 1, GLSTATE_SCISSOR);
+	UpdateRenderState<GLsizei>(m_renderState.scissorHeight, scissor.scay1 - scissor.scay0 + 1, GLSTATE_SCISSOR);
 }
 
 void CGSH_OpenGL::SetupFogColor(uint64 fogColReg)
@@ -1241,7 +1385,6 @@ void CGSH_OpenGL::FillShaderCapsFromAlpha(SHADERCAPS& shaderCaps, bool alphaEnab
 void CGSH_OpenGL::SetupTexture(uint64 primReg, uint64 tex0Reg, uint64 tex1Reg, uint64 texAReg, uint64 clampReg)
 {
 	m_renderState.texture0Handle = 0;
-	m_renderState.texture1Handle = 0;
 	m_renderState.texture0MinFilter = GL_NEAREST;
 	m_renderState.texture0MagFilter = GL_NEAREST;
 	m_renderState.texture0WrapS = GL_CLAMP_TO_EDGE;
@@ -1356,7 +1499,7 @@ void CGSH_OpenGL::SetupTexture(uint64 primReg, uint64 tex0Reg, uint64 tex1Reg, u
 
 	if(CGsPixelFormats::IsPsmIDTEX(tex0.nPsm))
 	{
-		m_renderState.texture1Handle = PreparePalette(tex0);
+		UpdateRenderState(m_renderState.texture1Handle, PreparePalette(tex0), GLSTATE_PALETTE);
 	}
 
 	memset(m_vertexParams.texMatrix, 0, sizeof(m_vertexParams.texMatrix));
@@ -1731,6 +1874,59 @@ void CGSH_OpenGL::FlushVertexBuffer()
 	m_vertexBuffer.clear();
 }
 
+template <typename ValueType>
+void CGSH_OpenGL::UpdateRenderState(ValueType& currentValue, ValueType newValue, uint32 glStateBit)
+{
+	if(currentValue == newValue) return;
+	currentValue = newValue;
+	m_validGlState &= ~glStateBit;
+}
+
+void CGSH_OpenGL::BindTexture0Sampler()
+{
+#ifdef GLES_COMPATIBILITY
+	uint32 samplerIndex = 0;
+	samplerIndex |= (m_renderState.texture0MinFilter == GL_LINEAR) ? 0x01 : 0;
+	samplerIndex |= (m_renderState.texture0MagFilter == GL_LINEAR) ? 0x02 : 0;
+	samplerIndex |= (m_renderState.texture0WrapS == GL_REPEAT) ? 0x04 : 0;
+	samplerIndex |= (m_renderState.texture0WrapT == GL_REPEAT) ? 0x08 : 0;
+
+	auto& sampler = m_samplers[samplerIndex];
+	if(sampler == 0)
+	{
+		glGenSamplers(1, &sampler);
+		glSamplerParameteri(sampler, GL_TEXTURE_MIN_FILTER, m_renderState.texture0MinFilter);
+		glSamplerParameteri(sampler, GL_TEXTURE_MAG_FILTER, m_renderState.texture0MagFilter);
+		glSamplerParameteri(sampler, GL_TEXTURE_WRAP_S, m_renderState.texture0WrapS);
+		glSamplerParameteri(sampler, GL_TEXTURE_WRAP_T, m_renderState.texture0WrapT);
+		CHECKGLERROR();
+	}
+
+	if(m_boundSampler0 != sampler)
+	{
+		glBindSampler(0, sampler);
+		m_boundSampler0 = sampler;
+	}
+#else
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, m_renderState.texture0MinFilter);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, m_renderState.texture0MagFilter);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, m_renderState.texture0WrapS);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, m_renderState.texture0WrapT);
+#endif
+}
+
+void CGSH_OpenGL::ResetTexture0Sampler()
+{
+	//Go back to using the parameters of the texture itself
+#ifdef GLES_COMPATIBILITY
+	if(m_boundSampler0 != 0)
+	{
+		glBindSampler(0, 0);
+		m_boundSampler0 = 0;
+	}
+#endif
+}
+
 #ifdef GLES_COMPATIBILITY
 
 bool CGSH_OpenGL::IsSamplingRenderTarget() const
@@ -1788,17 +1984,27 @@ void CGSH_OpenGL::DoRenderPass()
 
 	if((m_validGlState & GLSTATE_VERTEX_PARAMS) == 0)
 	{
-		glBindBuffer(GL_UNIFORM_BUFFER, m_vertexParamsBuffer);
-		glBufferData(GL_UNIFORM_BUFFER, sizeof(VERTEXPARAMS), &m_vertexParams, GL_STREAM_DRAW);
-		CHECKGLERROR();
+		if(!m_vertexParamsUploaded || (memcmp(&m_uploadedVertexParams, &m_vertexParams, sizeof(VERTEXPARAMS)) != 0))
+		{
+			glBindBuffer(GL_UNIFORM_BUFFER, m_vertexParamsBuffer);
+			glBufferData(GL_UNIFORM_BUFFER, sizeof(VERTEXPARAMS), &m_vertexParams, GL_STREAM_DRAW);
+			CHECKGLERROR();
+			m_uploadedVertexParams = m_vertexParams;
+			m_vertexParamsUploaded = true;
+		}
 		m_validGlState |= GLSTATE_VERTEX_PARAMS;
 	}
 
 	if((m_validGlState & GLSTATE_FRAGMENT_PARAMS) == 0)
 	{
-		glBindBuffer(GL_UNIFORM_BUFFER, m_fragmentParamsBuffer);
-		glBufferData(GL_UNIFORM_BUFFER, sizeof(FRAGMENTPARAMS), &m_fragmentParams, GL_STREAM_DRAW);
-		CHECKGLERROR();
+		if(!m_fragmentParamsUploaded || (memcmp(&m_uploadedFragmentParams, &m_fragmentParams, sizeof(FRAGMENTPARAMS)) != 0))
+		{
+			glBindBuffer(GL_UNIFORM_BUFFER, m_fragmentParamsBuffer);
+			glBufferData(GL_UNIFORM_BUFFER, sizeof(FRAGMENTPARAMS), &m_fragmentParams, GL_STREAM_DRAW);
+			CHECKGLERROR();
+			m_uploadedFragmentParams = m_fragmentParams;
+			m_fragmentParamsUploaded = true;
+		}
 		m_validGlState |= GLSTATE_FRAGMENT_PARAMS;
 	}
 
@@ -1848,22 +2054,24 @@ void CGSH_OpenGL::DoRenderPass()
 		m_validGlState |= GLSTATE_DEPTHMASK;
 	}
 
-	if((m_validGlState & GLSTATE_TEXTURE) == 0)
+	//Texture unit 1 is only used here and unit 0 is always the active one outside of this block.
+	//Binding textures for other purposes won't have an impact on the palette.
+	if((m_validGlState & GLSTATE_PALETTE) == 0)
 	{
-		glActiveTexture(GL_TEXTURE0);
-		glBindTexture(GL_TEXTURE_2D, texture0Handle);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, m_renderState.texture0MinFilter);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, m_renderState.texture0MagFilter);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, m_renderState.texture0WrapS);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, m_renderState.texture0WrapT);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R, m_renderState.texture0AlphaAsIndex ? GL_ALPHA : GL_RED);
-
 		glActiveTexture(GL_TEXTURE1);
 		glBindTexture(GL_TEXTURE_2D, m_renderState.texture1Handle);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		glActiveTexture(GL_TEXTURE0);
+
+		m_validGlState |= GLSTATE_PALETTE;
+	}
+
+	if((m_validGlState & GLSTATE_TEXTURE) == 0)
+	{
+		glBindTexture(GL_TEXTURE_2D, texture0Handle);
+		BindTexture0Sampler();
+#ifdef HAS_TEXTURE_SWIZZLE
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R, m_renderState.texture0AlphaAsIndex ? GL_ALPHA : GL_RED);
+#endif
 
 		m_validGlState |= GLSTATE_TEXTURE;
 	}
@@ -1874,13 +2082,18 @@ void CGSH_OpenGL::DoRenderPass()
 		m_validGlState |= GLSTATE_FRAMEBUFFER;
 	}
 
-	glBindBufferBase(GL_UNIFORM_BUFFER, 0, m_vertexParamsBuffer);
-	glBindBufferBase(GL_UNIFORM_BUFFER, 1, m_fragmentParamsBuffer);
+	if((m_validGlState & GLSTATE_PRIM_BUFFERS) == 0)
+	{
+		glBindBufferBase(GL_UNIFORM_BUFFER, 0, m_vertexParamsBuffer);
+		glBindBufferBase(GL_UNIFORM_BUFFER, 1, m_fragmentParamsBuffer);
+		glBindVertexArray(m_primVertexArray);
+		glBindBuffer(GL_ARRAY_BUFFER, m_primBuffer);
+		m_validGlState |= GLSTATE_PRIM_BUFFERS;
+	}
 
-	glBindBuffer(GL_ARRAY_BUFFER, m_primBuffer);
 	glBufferData(GL_ARRAY_BUFFER, sizeof(PRIM_VERTEX) * m_vertexBuffer.size(), m_vertexBuffer.data(), GL_STREAM_DRAW);
 
-	glBindVertexArray(m_primVertexArray);
+	TrackPipeline();
 
 	GLenum primitiveMode = GL_NONE;
 	switch(m_primitiveType)
@@ -1942,6 +2155,16 @@ void CGSH_OpenGL::DrawToDepth(unsigned int primitiveType, uint64 primReg)
 	auto depthbuffer = FindDepthbuffer(zbufWrite, frame);
 	assert(depthbuffer);
 
+	//Keep track of what's attached to the framebuffer that's currently bound
+	for(const auto& framebuffer : m_framebuffers)
+	{
+		if(framebuffer->m_framebuffer == m_renderState.framebufferHandle)
+		{
+			framebuffer->m_attachedDepthbuffer = depthbuffer->m_depthBuffer;
+			break;
+		}
+	}
+
 	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depthbuffer->m_depthBuffer);
 	CHECKGLERROR();
 
@@ -1961,6 +2184,9 @@ void CGSH_OpenGL::CopyToFb(
 {
 	m_validGlState &= ~(GLSTATE_BLEND | GLSTATE_COLORMASK | GLSTATE_SCISSOR | GLSTATE_PROGRAM);
 	m_validGlState &= ~(GLSTATE_VIEWPORT | GLSTATE_DEPTHTEST | GLSTATE_DEPTHMASK);
+	m_validGlState &= ~(GLSTATE_TEXTURE | GLSTATE_PRIM_BUFFERS);
+
+	ResetTexture0Sampler();
 
 	assert(srcX1 >= srcX0);
 	assert(srcY1 >= srcY0);
@@ -2226,6 +2452,7 @@ void CGSH_OpenGL::ProcessLocalToHostTransfer()
 
 	auto pixels = new uint32[trxReg.nRRW * trxReg.nRRH];
 
+	m_validGlState &= ~GLSTATE_FRAMEBUFFER;
 	glBindFramebuffer(GL_FRAMEBUFFER, framebuffer->m_framebuffer);
 	glReadPixels(trxPos.nSSAX, trxPos.nSSAY, trxReg.nRRW, trxReg.nRRH, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
 	CHECKGLERROR();
@@ -2271,6 +2498,7 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
 		const auto& srcFramebuffer = (*srcFramebufferIterator);
 		const auto& dstFramebuffer = (*dstFramebufferIterator);
 
+		m_validGlState &= ~GLSTATE_FRAMEBUFFER;
 		glBindFramebuffer(GL_FRAMEBUFFER, dstFramebuffer->m_framebuffer);
 		glBindFramebuffer(GL_READ_FRAMEBUFFER, srcFramebuffer->m_framebuffer);
 
@@ -2292,6 +2520,7 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
 		auto trxReg = make_convertible<TRXREG>(m_nReg[GS_REG_TRXREG]);
 		auto imgbuffer = Framework::CBitmap(trxReg.nRRW * m_fbScale, trxReg.nRRH * m_fbScale, 32);
 
+		m_validGlState &= ~GLSTATE_FRAMEBUFFER;
 		glBindFramebuffer(GL_FRAMEBUFFER, (*srcFramebufferIterator)->m_framebuffer);
 		glReadPixels(trxPos.nSSAX * m_fbScale, trxPos.nSSAY * m_fbScale, trxReg.nRRW * m_fbScale, trxReg.nRRH * m_fbScale, GL_RGBA, GL_UNSIGNED_BYTE, imgbuffer.GetPixels());
 		CHECKGLERROR();

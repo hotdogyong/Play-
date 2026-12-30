@@ -3,6 +3,7 @@
 #include <cassert>
 #include <emscripten.h>
 #include <unistd.h>
+#include "PerfCounters.h"
 
 void CJsDiscImageDeviceStream::Seek(int64 position, Framework::STREAM_SEEK_DIRECTION whence)
 {
@@ -34,6 +35,8 @@ uint64 CJsDiscImageDeviceStream::Read(void* buffer, uint64 size)
 	if(size == 0) return 0;
 
 	assert(size <= std::numeric_limits<uint32>::max());
+
+	CPerfTimer perfTimer(CPerfCounters::COUNTER_DISC_READ);
 
 	uint32 positionLow = static_cast<uint32>(m_position);
 	uint32 positionHigh = static_cast<uint32>(m_position >> 32);

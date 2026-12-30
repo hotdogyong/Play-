@@ -3,6 +3,7 @@
 #include "offsetof_def.h"
 #include "MipsJitter.h"
 #include "Jitter_CodeGenFactory.h"
+#include "PerfCounters.h"
 
 #if defined(AOT_BUILD_CACHE) || defined(AOT_USE_CACHE)
 #define AOT_ENABLED
@@ -77,6 +78,8 @@ void CBasicBlock::SetAotBlockOutputStream(Framework::CStdStream* outputStream)
 void CBasicBlock::Compile()
 {
 #ifndef AOT_USE_CACHE
+
+	CPerfTimer perfTimer(CPerfCounters::COUNTER_BLOCK_COMPILE);
 
 	Framework::CMemStream stream;
 	{

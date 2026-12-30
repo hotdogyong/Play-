@@ -8,6 +8,7 @@
 #include "../FrameDump.h"
 #include "../ee/INTC.h"
 #include "GSHandler.h"
+#include "../PerfCounters.h"
 #include "GsPixelFormats.h"
 #include "string_format.h"
 #include "ThreadUtils.h"
@@ -2176,6 +2177,7 @@ void CGSHandler::ThreadProc()
 	while(!m_threadDone)
 	{
 		m_mailBox.WaitForCall();
+		CPerfTimer perfTimer(CPerfCounters::COUNTER_GS);
 		while(m_mailBox.IsPending())
 		{
 			m_mailBox.ReceiveCall();
@@ -2190,7 +2192,15 @@ void CGSHandler::SendGSCall(const CMailBox::FunctionType& function, bool waitFor
 		waitForCompletion = false;
 	}
 	waitForCompletion |= forceWaitForCompletion;
-	m_mailBox.SendCall(function, waitForCompletion);
+	if(waitForCompletion)
+	{
+		CPerfTimer perfTimer(CPerfCounters::COUNTER_GS_WAIT);
+		m_mailBox.SendCall(function, true);
+	}
+	else
+	{
+		m_mailBox.SendCall(function, false);
+	}
 }
 
 void CGSHandler::SendGSCall(CMailBox::FunctionType&& function)

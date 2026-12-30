@@ -3,11 +3,13 @@
 #include <sys/stat.h>
 #include <limits.h>
 #include <algorithm>
+#include <optional>
 #ifdef _WIN32
 #include <intrin.h>
 #endif
 #include "SimdDefs.h"
 #include "GSH_OpenGL.h"
+#include "../../PerfCounters.h"
 #include "StdStream.h"
 #include "bitmap/BMP.h"
 #include "../GsPixelFormats.h"
@@ -222,6 +224,12 @@ CGSH_OpenGL::TEXTURE_INFO CGSH_OpenGL::PrepareTexture(const TEX0& tex0)
 	auto texturePageSize = CGsPixelFormats::GetPsmPageSize(tex0.nPsm);
 	auto areaRect = cachedArea.GetAreaPageRect();
 
+	std::optional<CPerfTimer> perfTimer;
+	if(cachedArea.HasDirtyPages())
+	{
+		perfTimer.emplace(CPerfCounters::COUNTER_TEXTURE_UPLOAD);
+	}
+
 	while(cachedArea.HasDirtyPages())
 	{
 		auto dirtyRect = cachedArea.GetDirtyPageRect();
@@ -273,8 +281,15 @@ GLuint CGSH_OpenGL::PreparePalette(const TEX0& tex0)
 	glGenTextures(1, &textureHandle);
 	glBindTexture(GL_TEXTURE_2D, textureHandle);
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, entryCount, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, convertedClut.data());
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
 	PalCache_Insert(tex0, convertedClut.data(), textureHandle);
+
+	//The handle could have been used by a palette that's been deleted since
+	m_validGlState &= ~GLSTATE_PALETTE;
 
 	return textureHandle;
 }
