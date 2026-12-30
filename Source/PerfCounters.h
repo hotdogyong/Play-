@@ -55,9 +55,9 @@ public:
 private:
 	struct STORAGE
 	{
-		std::atomic<uint32> count = 0;
-		std::atomic<uint32> totalTime = 0;
-		std::atomic<uint32> maxTime = 0;
+		std::atomic<uint32> count;
+		std::atomic<uint32> totalTime;
+		std::atomic<uint32> maxTime;
 	};
 
 	static inline STORAGE m_storage[COUNTER_MAX];
