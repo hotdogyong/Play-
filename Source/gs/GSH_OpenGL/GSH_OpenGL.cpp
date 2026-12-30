@@ -102,6 +102,9 @@ void CGSH_OpenGL::ReleaseImpl()
 	m_copyToFbTexture.Reset();
 	m_copyToFbVertexBuffer.Reset();
 	m_copyToFbVertexArray.Reset();
+	m_feedbackTexture.Reset();
+	m_feedbackTextureWidth = 0;
+	m_feedbackTextureHeight = 0;
 	m_primBuffer.Reset();
 	m_primVertexArray.Reset();
 	m_vertexParamsBuffer.Reset();
@@ -1040,6 +1043,8 @@ void CGSH_OpenGL::SetupFramebuffer(uint64 frameReg, uint64 zbufReg, uint64 sciss
 	assert(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE);
 
 	m_renderState.framebufferHandle = framebuffer->m_framebuffer;
+	//When multisampling, we're not drawing directly into the texture
+	m_renderState.framebufferTextureHandle = m_multisampleEnabled ? 0 : static_cast<GLuint>(framebuffer->m_texture);
 	m_validGlState |= GLSTATE_FRAMEBUFFER; //glBindFramebuffer used to set just above
 
 	//We assume that we will be drawing to this framebuffer and that we'll need
@@ -1296,44 +1301,47 @@ void CGSH_OpenGL::SetupTexture(uint64 primReg, uint64 tex0Reg, uint64 tex1Reg, u
 		m_renderState.texture0MinFilter = GL_LINEAR;
 	}
 
-	unsigned int clampMin[2] = {0, 0};
-	unsigned int clampMax[2] = {0, 0};
+	float clampMin[2] = {0, 0};
+	float clampMax[2] = {0, 0};
 	float textureScaleRatio[2] = {texInfo.scaleRatioX, texInfo.scaleRatioY};
 	m_renderState.texture0WrapS = g_nativeClampModes[clamp.nWMS];
 	m_renderState.texture0WrapT = g_nativeClampModes[clamp.nWMT];
 
 	if((clamp.nWMS >= CLAMP_MODE_CLAMP) || (clamp.nWMT >= CLAMP_MODE_CLAMP))
 	{
-		unsigned int clampMode[2];
+		const unsigned int clampMode[2] = {g_shaderClampModes[clamp.nWMS], g_shaderClampModes[clamp.nWMT]};
+		const uint32 regionMin[2] = {clamp.GetMinU(), clamp.GetMinV()};
+		const uint32 regionMax[2] = {clamp.GetMaxU(), clamp.GetMaxV()};
 
-		clampMode[0] = g_shaderClampModes[clamp.nWMS];
-		clampMode[1] = g_shaderClampModes[clamp.nWMT];
-
-		clampMin[0] = clamp.GetMinU();
-		clampMin[1] = clamp.GetMinV();
-
-		clampMax[0] = clamp.GetMaxU();
-		clampMax[1] = clamp.GetMaxV();
+		//Coordinates are scaled when sampling from a framebuffer. Limits need to keep their fractional part
+		//because a small texture can end up covering only a few units. Aim at the center of the texel to make
+		//sure we get the right one.
+		auto getScaledLimit = [&](uint32 limit, unsigned int coord) {
+			float ratio = textureScaleRatio[coord];
+			return (ratio == 1.0f) ? static_cast<float>(limit) : ((static_cast<float>(limit) + 0.5f) * ratio);
+		};
 
 		for(unsigned int i = 0; i < 2; i++)
 		{
+			clampMin[i] = static_cast<float>(regionMin[i]);
+			clampMax[i] = static_cast<float>(regionMax[i]);
 			if(clampMode[i] == TEXTURE_CLAMP_MODE_CLAMP)
 			{
 				uint32 size = (i == 0) ? tex0.GetWidth() : tex0.GetHeight();
 				clampMin[i] = 0;
-				clampMax[i] = static_cast<unsigned int>(static_cast<float>(size - 1) * textureScaleRatio[i]);
+				clampMax[i] = getScaledLimit(size - 1, i);
 			}
 			else if(clampMode[i] == TEXTURE_CLAMP_MODE_REGION_REPEAT)
 			{
-				if(CanRegionRepeatClampModeSimplified(clampMin[i], clampMax[i]))
+				if(CanRegionRepeatClampModeSimplified(regionMin[i], regionMax[i]))
 				{
-					clampMin[i]++;
+					clampMin[i] += 1.0f;
 				}
 			}
 			else if(clampMode[i] == TEXTURE_CLAMP_MODE_REGION_CLAMP)
 			{
-				clampMin[i] = static_cast<unsigned int>(static_cast<float>(clampMin[i]) * textureScaleRatio[i]);
-				clampMax[i] = static_cast<unsigned int>(static_cast<float>(clampMax[i]) * textureScaleRatio[i]);
+				clampMin[i] = getScaledLimit(regionMin[i], i);
+				clampMax[i] = getScaledLimit(regionMax[i], i);
 			}
 		}
 	}
@@ -1363,10 +1371,10 @@ void CGSH_OpenGL::SetupTexture(uint64 primReg, uint64 tex0Reg, uint64 tex1Reg, u
 	m_fragmentParams.textureSize[1] = static_cast<float>(tex0.GetHeight());
 	m_fragmentParams.texelSize[0] = (1.0f / static_cast<float>(tex0.GetWidth())) * texInfo.scaleRatioX;
 	m_fragmentParams.texelSize[1] = (1.0f / static_cast<float>(tex0.GetHeight())) * texInfo.scaleRatioY;
-	m_fragmentParams.clampMin[0] = static_cast<float>(clampMin[0]);
-	m_fragmentParams.clampMin[1] = static_cast<float>(clampMin[1]);
-	m_fragmentParams.clampMax[0] = static_cast<float>(clampMax[0]);
-	m_fragmentParams.clampMax[1] = static_cast<float>(clampMax[1]);
+	m_fragmentParams.clampMin[0] = clampMin[0];
+	m_fragmentParams.clampMin[1] = clampMin[1];
+	m_fragmentParams.clampMax[0] = clampMax[0];
+	m_fragmentParams.clampMax[1] = clampMax[1];
 	m_fragmentParams.texA0 = static_cast<float>(texA.nTA0) / 255.f;
 	m_fragmentParams.texA1 = static_cast<float>(texA.nTA1) / 255.f;
 	m_validGlState &= ~GLSTATE_FRAGMENT_PARAMS;
@@ -1723,8 +1731,61 @@ void CGSH_OpenGL::FlushVertexBuffer()
 	m_vertexBuffer.clear();
 }
 
+#ifdef GLES_COMPATIBILITY
+
+bool CGSH_OpenGL::IsSamplingRenderTarget() const
+{
+	return (m_renderState.texture0Handle != 0) && (m_renderState.texture0Handle == m_renderState.framebufferTextureHandle);
+}
+
+void CGSH_OpenGL::UpdateFeedbackTexture()
+{
+	//WebGL drops draw calls that sample from the texture they're drawing into and the results
+	//are undefined with OpenGL ES. Games do that to flip the screen for example.
+	//Make a copy of the current contents of the framebuffer that can be sampled from.
+	uint32 width = m_renderState.viewportWidth * m_fbScale;
+	uint32 height = m_renderState.viewportHeight * m_fbScale;
+	uint32 copyHeight = std::min<uint32>(m_nTexHeight * m_fbScale, height);
+
+	glActiveTexture(GL_TEXTURE0);
+
+	if((m_feedbackTextureWidth != width) || (m_feedbackTextureHeight != height))
+	{
+		m_feedbackTexture = Framework::OpenGl::CTexture::Create();
+		glBindTexture(GL_TEXTURE_2D, m_feedbackTexture);
+		glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, width, height);
+		CHECKGLERROR();
+		m_feedbackTextureWidth = width;
+		m_feedbackTextureHeight = height;
+	}
+	else
+	{
+		glBindTexture(GL_TEXTURE_2D, m_feedbackTexture);
+	}
+
+	glBindFramebuffer(GL_FRAMEBUFFER, m_renderState.framebufferHandle);
+	glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, copyHeight);
+	CHECKGLERROR();
+
+	m_validGlState |= GLSTATE_FRAMEBUFFER;
+}
+
+#endif
+
 void CGSH_OpenGL::DoRenderPass()
 {
+	GLuint texture0Handle = m_renderState.texture0Handle;
+
+#ifdef GLES_COMPATIBILITY
+	bool samplingRenderTarget = IsSamplingRenderTarget();
+	if(samplingRenderTarget)
+	{
+		UpdateFeedbackTexture();
+		texture0Handle = m_feedbackTexture;
+		m_validGlState &= ~GLSTATE_TEXTURE;
+	}
+#endif
+
 	if((m_validGlState & GLSTATE_VERTEX_PARAMS) == 0)
 	{
 		glBindBuffer(GL_UNIFORM_BUFFER, m_vertexParamsBuffer);
@@ -1790,7 +1851,7 @@ void CGSH_OpenGL::DoRenderPass()
 	if((m_validGlState & GLSTATE_TEXTURE) == 0)
 	{
 		glActiveTexture(GL_TEXTURE0);
-		glBindTexture(GL_TEXTURE_2D, m_renderState.texture0Handle);
+		glBindTexture(GL_TEXTURE_2D, texture0Handle);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, m_renderState.texture0MinFilter);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, m_renderState.texture0MagFilter);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, m_renderState.texture0WrapS);
@@ -1843,6 +1904,14 @@ void CGSH_OpenGL::DoRenderPass()
 	}
 
 	glDrawArrays(primitiveMode, 0, m_vertexBuffer.size());
+
+#ifdef GLES_COMPATIBILITY
+	if(samplingRenderTarget)
+	{
+		//The next draw call might use the same texture without drawing into it
+		m_validGlState &= ~GLSTATE_TEXTURE;
+	}
+#endif
 
 	m_drawCallCount++;
 }

@@ -131,6 +131,7 @@ private:
 		//OpenGL state
 		GLuint shaderHandle;
 		GLuint framebufferHandle;
+		GLuint framebufferTextureHandle = 0;
 		GLuint texture0Handle;
 		GLint texture0MinFilter;
 		GLint texture0MagFilter;
@@ -347,6 +348,10 @@ private:
 
 	void FlushVertexBuffer();
 	void DoRenderPass();
+#ifdef GLES_COMPATIBILITY
+	bool IsSamplingRenderTarget() const;
+	void UpdateFeedbackTexture();
+#endif
 
 	void CopyToFb(int32, int32, int32, int32, int32, int32, int32, int32, int32, int32);
 	void DrawToDepth(unsigned int, uint64);
@@ -427,6 +432,10 @@ private:
 	Framework::OpenGl::CVertexArray m_copyToFbVertexArray;
 	GLint m_copyToFbSrcPositionUniform = -1;
 	GLint m_copyToFbSrcSizeUniform = -1;
+
+	Framework::OpenGl::CTexture m_feedbackTexture;
+	uint32 m_feedbackTextureWidth = 0;
+	uint32 m_feedbackTextureHeight = 0;
 
 	TextureCache m_textureCache;
 	PaletteList m_paletteCache;
