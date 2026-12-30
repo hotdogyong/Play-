@@ -41,10 +41,34 @@ jobs:
         if-no-files-found: error
         path: site
 
+  build_test_program:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v7
+    - name: Build
+      run: |
+        docker run --rm -v "$PWD/js/arcade_browser/test:/work" -w /work ghcr.io/ps2dev/ps2dev:latest sh -c '
+          mips64r5900el-ps2-elf-gcc -std=gnu99 -O2 -G0 -D_EE -I$PS2SDK/ee/include -I$PS2SDK/common/include \
+            -T$PS2SDK/ee/startup/linkfile -L$PS2SDK/ee/lib -o gs_states.elf gs_states.c'
+    - name: Upload
+      uses: actions/upload-artifact@v7
+      with:
+        name: test_program
+        path: js/arcade_browser/test/gs_states.elf
+
   # Makes sure that what's displayed is the same as with the version that's online.
   test:
-    needs: build
-    runs-on: ubuntu-latest
+    needs: [build, build_test_program]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: ubuntu-latest
+          browser: chromium
+        - os: macos-latest
+          browser: webkit
+    runs-on: ${{ matrix.os }}
     steps:
     - name: Checkout
       uses: actions/checkout@v7
@@ -58,20 +82,22 @@ jobs:
       with:
         name: arcade_web
         path: site
-    - name: Build Test Program
-      run: |
-        docker run --rm -v "$PWD/js/arcade_browser/test:/work" -w /work ghcr.io/ps2dev/ps2dev:latest sh -c '
-          mips64r5900el-ps2-elf-gcc -std=gnu99 -O2 -G0 -D_EE -I$PS2SDK/ee/include -I$PS2SDK/common/include \
-            -T$PS2SDK/ee/startup/linkfile -L$PS2SDK/ee/lib -o gs_states.elf gs_states.c'
-    - name: Compare
+    - name: Download Test Program
+      uses: actions/download-artifact@v8
+      with:
+        name: test_program
+        path: js/arcade_browser/test
+    - name: Install Browser
       working-directory: js/arcade_browser/test
       run: |
         npm install --no-save playwright pixelmatch pngjs
-        npx playwright install --with-deps chromium
-        node compare.mjs gs_states.elf ../../../reference ../../../site results
+        npx playwright install --with-deps ${{ matrix.browser }}
+    - name: Compare
+      working-directory: js/arcade_browser/test
+      run: node compare.mjs ${{ matrix.browser }} gs_states.elf ../../../reference ../../../site results
     - name: Upload Results
       if: always()
       uses: actions/upload-artifact@v7
       with:
-        name: comparison
+        name: comparison_${{ matrix.browser }}
         path: js/arcade_browser/test/results

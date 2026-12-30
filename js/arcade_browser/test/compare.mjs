@@ -1,14 +1,15 @@
 // Runs a PS2 program with two builds of the emulator and compares what they display.
-// Usage: node compare.mjs <program.elf> <reference site> <new site> <output directory>
+// Usage: node compare.mjs <chromium|webkit> <program.elf> <reference site> <new site> <output directory>
 import { createServer } from "node:http";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
-import { chromium } from "playwright";
+import * as playwright from "playwright";
 import pixelmatch from "pixelmatch";
 import { PNG } from "pngjs";
 
-const [programPath, referencePath, newPath, outputPath] = process.argv.slice(2);
+const [browserName, programPath, referencePath, newPath, outputPath] = process.argv.slice(2);
 const FRAME_COUNT = 300;
+const MEASURE_TIME = 5000;
 const MIME_TYPES = { ".js": "text/javascript", ".wasm": "application/wasm", ".html": "text/html" };
 
 // Counts the calls made to WebGL and looks for errors.
@@ -65,10 +66,12 @@ async function run(browser, name, sitePath, pipelines) {
   const server = await serve(sitePath);
   const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
   page.on("pageerror", (error) => console.log(`[${name}] ${error}`));
-  page.on("console", (message) => console.log(`[${name}] ${message.text()}`));
+  page.on("console", (message) => {
+    if (!message.text().startsWith("Registered function")) console.log(`[${name}] ${message.text()}`);
+  });
   await page.goto(`http://127.0.0.1:${server.address().port}/test.html`);
   const result = await page.evaluate(
-    async ({ frameCount, pipelines }) => {
+    async ({ frameCount, measureTime, pipelines }) => {
       let gl = null;
       new BroadcastChannel("gl").onmessage = (event) => (gl = event.data);
       const { default: createPlay } = await import("/Play.js");
@@ -86,17 +89,17 @@ async function run(browser, name, sitePath, pipelines) {
       const loadTime = performance.now() - startTime;
       const counters = play.fetchPerfCounters?.();
       play.clearStats();
-      await new Promise((resolve) => setTimeout(resolve, 10000));
+      await new Promise((resolve) => setTimeout(resolve, measureTime));
       return {
         loadTime,
-        framesPerSecond: play.getFrames() / 10,
+        framesPerSecond: (play.getFrames() * 1000) / measureTime,
         loadCounters: counters,
         counters: play.fetchPerfCounters?.(),
         pipelines: play.getPipelines?.(),
         gl,
       };
     },
-    { frameCount: FRAME_COUNT, pipelines }
+    { frameCount: FRAME_COUNT, measureTime: MEASURE_TIME, pipelines }
   );
   const image = await page.locator("#outputCanvas").screenshot();
   await writeFile(join(outputPath, `${name}.png`), image);
@@ -105,7 +108,12 @@ async function run(browser, name, sitePath, pipelines) {
   return { ...result, image: PNG.sync.read(image) };
 }
 
-function printGlCalls(name, { calls, frames, errors }) {
+function printGlCalls(name, gl) {
+  if (!gl) {
+    console.log(`\n${name}: No statistics, rendering doesn't have its own thread.`);
+    return;
+  }
+  const { calls, frames, errors } = gl;
   const total = Object.values(calls).reduce((sum, count) => sum + count, 0);
   console.log(`\n${name}: ${Math.round(total / frames)} WebGL calls per frame, errors: ${JSON.stringify(errors)}`);
   for (const [call, count] of Object.entries(calls).sort((a, b) => b[1] - a[1]).slice(0, 14)) {
@@ -114,16 +122,28 @@ function printGlCalls(name, { calls, frames, errors }) {
 }
 
 await mkdir(outputPath, { recursive: true });
-const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+const browser = await playwright[browserName].launch({
+  args: browserName === "chromium" ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] : [],
+});
 const reference = await run(browser, "reference", referencePath);
 const current = await run(browser, "new", newPath);
 const prepared = await run(browser, "new_prepared", newPath, current.pipelines);
+// Performance isn't always the same, measure more than once.
+const currentAgain = await run(browser, "new_again", newPath);
+const preparedAgain = await run(browser, "new_prepared_again", newPath, current.pipelines);
 await browser.close();
 
-for (const [name, result] of Object.entries({ reference, current, prepared })) {
-  printGlCalls(name, result.gl);
-  const { image, gl, pipelines, ...details } = result;
-  console.log(JSON.stringify(details));
+function printCounters(title, counters) {
+  const values = Object.entries(counters).map(([name, { count, time, maxTime }]) => `${name} ${count}/${time.toFixed(0)}/${maxTime.toFixed(0)}`);
+  console.log(`  ${title} (count/ms/longest ms): ${values.join(", ")}`);
+}
+
+for (const [name, result] of Object.entries({ reference, current })) printGlCalls(name, result.gl);
+for (const [name, result] of Object.entries({ reference, current, prepared, currentAgain, preparedAgain })) {
+  console.log(`\n${name}: ${result.framesPerSecond} FPS, ${result.loadTime.toFixed(0)} ms for the first ${FRAME_COUNT} frames`);
+  if (!result.counters) continue;
+  printCounters("start", result.loadCounters);
+  printCounters("after", result.counters);
 }
 
 let failed = false;
@@ -140,7 +160,7 @@ for (const [name, result] of Object.entries({ current, prepared })) {
   await writeFile(join(outputPath, `difference_${name}.png`), PNG.sync.write(difference));
   console.log(`${name}: ${count} different pixels`);
   if (count !== 0) failed = true;
-  if (Object.keys(result.gl.errors).length !== 0) {
+  if (Object.keys(result.gl?.errors ?? {}).length !== 0) {
     console.log(`${name}: WebGL errors`);
     failed = true;
   }
