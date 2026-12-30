@@ -1,4 +1,5 @@
 #include <cstdio>
+#include <emscripten.h>
 #include <emscripten/bind.h>
 #include "Ps2VmJs.h"
 #include "GSH_OpenGLJs.h"
@@ -42,13 +43,26 @@ EM_BOOL keyboardCallback(int eventType, const EmscriptenKeyboardEvent* keyEvent,
 
 extern "C" void initVm()
 {
-	EmscriptenWebGLContextAttributes attr;
-	emscripten_webgl_init_context_attributes(&attr);
-	attr.majorVersion = 2;
-	attr.minorVersion = 0;
-	attr.alpha = false;
-	g_context = emscripten_webgl_create_context("#outputCanvas", &attr);
-	assert(g_context >= 0);
+	if(CGSH_OpenGLJs::IsThreadedRenderingSupported())
+	{
+		EM_ASM({
+			const context = document.querySelector("#outputCanvas").getContext("bitmaprenderer");
+			Module.presentFrame = (frame) => {
+				context.transferFromImageBitmap(frame);
+				Module.notifyFramePresented();
+			};
+		});
+	}
+	else
+	{
+		EmscriptenWebGLContextAttributes attr;
+		emscripten_webgl_init_context_attributes(&attr);
+		attr.majorVersion = 2;
+		attr.minorVersion = 0;
+		attr.alpha = false;
+		g_context = emscripten_webgl_create_context("#outputCanvas", &attr);
+		assert(g_context >= 0);
+	}
 
 	g_virtualMachine = new CPs2VmJs();
 	g_virtualMachine->Initialize();
@@ -183,6 +197,7 @@ EMSCRIPTEN_BINDINGS(Play)
 	function("setKeyState", &setKeyState);
 	function("sendBarcode", &sendBarcode);
 	function("getArcadeSavesPath", &getArcadeSavesPath);
+	function("notifyFramePresented", &CGSH_OpenGLJs::NotifyFramePresented);
 	function("getFrames", &getFrames);
 	function("clearStats", &clearStats);
 }
