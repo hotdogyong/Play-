@@ -1,9 +1,11 @@
 name: Build iOS
 
-on: [push, pull_request]
+on: [push, pull_request, workflow_dispatch]
 jobs:
   build_ios:
-    runs-on: macos-latest
+    # Pinned to stay on an Xcode version that has the iOS 26 SDK: apps built with the iOS 27 SDK
+    # need to use the scene-based life cycle, which isn't the case here.
+    runs-on: macos-26
     steps:
     - name: Install dpkg
       run: |
@@ -81,6 +83,13 @@ jobs:
         cd build
         cmake --build . --config Release
         codesign -s "-" --entitlements ../Source/ui_ios/Play.entitlements --generate-entitlement-der Source/ui_ios/Release-iphoneos/Play.app
+    - name: Check App Bundle
+      run: |
+        APP=build/Source/ui_ios/Release-iphoneos/Play.app
+        xcodebuild -version
+        test -f $APP/arcadedefs/akaievo.arcadedef || { echo '::error::arcadedefs missing from app bundle'; find $APP -maxdepth 2; exit 1; }
+        plutil -extract NSCameraUsageDescription raw $APP/Info.plist
+        codesign --verify --verbose $APP
     - name: Generate IPA
       run: |
         cd installer_ios
