@@ -66,6 +66,8 @@ jobs:
         include:
         - os: ubuntu-latest
           browser: chromium
+        - os: ubuntu-latest
+          browser: webkit
         - os: macos-latest
           browser: webkit
     runs-on: ${{ matrix.os }}
@@ -99,5 +101,5 @@ jobs:
       if: always()
       uses: actions/upload-artifact@v7
       with:
-        name: comparison_${{ matrix.browser }}
+        name: comparison_${{ matrix.os }}_${{ matrix.browser }}
         path: js/arcade_browser/test/results
