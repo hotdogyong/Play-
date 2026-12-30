@@ -59,6 +59,8 @@
 	<array>
 		<string>_altserver._tcp</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>Play! uses the camera to scan the barcodes of arcade game cards.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Play! uses the local network to find and communicate with AltServer.</string>
 	<key>ALTDeviceID</key>

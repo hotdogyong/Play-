@@ -2,6 +2,7 @@
 #import <GameController/GameController.h>
 #import "iCadeReaderView.h"
 #import "VirtualPadView.h"
+#import "BarcodeScannerViewController.h"
 
 @interface EmulatorViewController : UIViewController <iCadeEventDelegate>
 
@@ -14,6 +15,9 @@
 
 @property VirtualPadView* virtualPadView;
 @property NSString* bootablePath;
+
+@property(nonatomic, strong) BarcodeScannerViewController* barcodeScannerViewController;
+@property(nonatomic, strong) UIButton* barcodeScannerButton;
 
 @property NSTimer* fpsCounterTimer;
 @property UILabel* fpsCounterLabel;

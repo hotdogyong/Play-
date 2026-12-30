@@ -12,6 +12,7 @@
 #include "GSH_VulkaniOS.h"
 #endif
 #include "../ui_shared/BootableUtils.h"
+#include "../ui_shared/ArcadeUtils.h"
 #include "PH_Generic.h"
 #include "sound/SH_OpenAL/SH_OpenAL.h"
 #include "../ui_shared/StatsManager.h"
@@ -127,7 +128,20 @@ CPS2VM::NewFrameEvent::Connection g_newFrameConnection;
 	g_virtualMachine->Reset();
 
 	auto bootablePath = fs::path([self.bootablePath fileSystemRepresentation]);
-	if(BootableUtils::IsBootableExecutablePath(bootablePath))
+	if(BootableUtils::IsBootableArcadeDefPath(bootablePath))
+	{
+		try
+		{
+			ArcadeUtils::BootArcadeMachine(g_virtualMachine, bootablePath);
+		}
+		catch(const std::exception& exception)
+		{
+			[self showBootError:[NSString stringWithUTF8String:exception.what()]];
+			return;
+		}
+		[self setupBarcodeScannerButton];
+	}
+	else if(BootableUtils::IsBootableExecutablePath(bootablePath))
 	{
 		g_virtualMachine->m_ee->m_os->BootFromFile(bootablePath);
 	}
@@ -141,8 +155,23 @@ CPS2VM::NewFrameEvent::Connection g_newFrameConnection;
 	g_virtualMachine->Resume();
 }
 
+- (void)showBootError:(NSString*)message
+{
+	UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Failed to start game" message:message preferredStyle:UIAlertControllerStyleAlert];
+	[alert addAction:[UIAlertAction actionWithTitle:@"OK"
+	                                          style:UIAlertActionStyleDefault
+	                                        handler:^(UIAlertAction*) {
+		                                      [self onExitButtonClick];
+	                                        }]];
+	[self presentViewController:alert animated:YES completion:nil];
+}
+
 - (void)viewDidDisappear:(BOOL)animated
 {
+	[self hideBarcodeScanner];
+	[self.barcodeScannerButton removeFromSuperview];
+	self.barcodeScannerButton = nil;
+
 	[[NSNotificationCenter defaultCenter] removeObserver:self.connectObserver];
 	[[NSNotificationCenter defaultCenter] removeObserver:self.disconnectObserver];
 	[self toggleHardwareController:NO];
@@ -251,6 +280,69 @@ CPS2VM::NewFrameEvent::Connection g_newFrameConnection;
 		self.gController = nil;
 	}
 	[self updateOnScreenWidgets];
+}
+
+- (void)setupBarcodeScannerButton
+{
+	if(!ArcadeUtils::HasBarcodeReader()) return;
+
+	UIButton* button = [UIButton buttonWithType:UIButtonTypeSystem];
+	[button setTitle:@"Scan Card" forState:UIControlStateNormal];
+	button.backgroundColor = [UIColor whiteColor];
+	button.translatesAutoresizingMaskIntoConstraints = NO;
+	[button addTarget:self action:@selector(onScanCardButtonClick) forControlEvents:UIControlEventTouchUpInside];
+	[self.view addSubview:button];
+	[NSLayoutConstraint activateConstraints:@[
+		[button.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
+		[button.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+		[button.widthAnchor constraintEqualToConstant:120],
+		[button.heightAnchor constraintEqualToConstant:32],
+	]];
+	self.barcodeScannerButton = button;
+}
+
+- (void)onScanCardButtonClick
+{
+	if(self.barcodeScannerViewController)
+	{
+		[self hideBarcodeScanner];
+	}
+	else
+	{
+		[self showBarcodeScanner];
+	}
+}
+
+- (void)showBarcodeScanner
+{
+	//This is overlaid instead of being presented because the game needs to keep running: it only
+	//reads cards while it's asking for them.
+	auto scanner = [[BarcodeScannerViewController alloc] init];
+	scanner.barcodeHandler = ^(NSString* barcode) {
+	  ArcadeUtils::SendBarcode([barcode UTF8String]);
+	};
+	[self addChildViewController:scanner];
+	scanner.view.translatesAutoresizingMaskIntoConstraints = NO;
+	[self.view addSubview:scanner.view];
+	[NSLayoutConstraint activateConstraints:@[
+		[scanner.view.topAnchor constraintEqualToAnchor:self.barcodeScannerButton.bottomAnchor constant:8],
+		[scanner.view.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+		[scanner.view.widthAnchor constraintEqualToConstant:360],
+		[scanner.view.heightAnchor constraintEqualToConstant:240],
+	]];
+	[scanner didMoveToParentViewController:self];
+	self.barcodeScannerViewController = scanner;
+	[self.barcodeScannerButton setTitle:@"Close Scanner" forState:UIControlStateNormal];
+}
+
+- (void)hideBarcodeScanner
+{
+	if(!self.barcodeScannerViewController) return;
+	[self.barcodeScannerViewController willMoveToParentViewController:nil];
+	[self.barcodeScannerViewController.view removeFromSuperview];
+	[self.barcodeScannerViewController removeFromParentViewController];
+	self.barcodeScannerViewController = nil;
+	[self.barcodeScannerButton setTitle:@"Scan Card" forState:UIControlStateNormal];
 }
 
 - (void)resetStatsTimer

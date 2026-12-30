@@ -43,10 +43,33 @@ void CNamcoSys147Driver::PrepareEnvironment(CPS2VM* virtualMachine, const ARCADE
 		{
 			sys147Module->SetButton(button.first, button.second.first, button.second.second);
 		}
+		{
+			std::unique_lock moduleMutexLock(m_sys147ModuleMutex);
+			m_sys147Module = sys147Module;
+		}
 	}
 }
 
 void CNamcoSys147Driver::Launch(CPS2VM* virtualMachine, const ARCADE_MACHINE_DEF& def)
 {
 	virtualMachine->m_ee->m_os->BootFromVirtualPath(def.boot.c_str(), {});
+}
+
+std::shared_ptr<Iop::Namco::CSys147> CNamcoSys147Driver::GetSys147Module()
+{
+	std::unique_lock moduleMutexLock(m_sys147ModuleMutex);
+	return m_sys147Module.lock();
+}
+
+bool CNamcoSys147Driver::HasBarcodeReader()
+{
+	return GetSys147Module() != nullptr;
+}
+
+void CNamcoSys147Driver::SendBarcode(const std::string& barcode)
+{
+	if(auto sys147Module = GetSys147Module())
+	{
+		sys147Module->SetBarcode(barcode);
+	}
 }

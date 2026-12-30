@@ -89,11 +89,13 @@ find_library(COREGRAPHICS_LIBRARY NAMES CoreGraphics)
 find_library(GAMECONTROLLER_LIBRARY NAMES GameController)
 find_library(QUARTZCORE_LIBRARY NAMES QuartzCore)
 find_library(IMAGEIO_LIBRARY NAMES ImageIO)
+find_library(AVFOUNDATION_LIBRARY NAMES AVFoundation)
 
 set(OSX_SOURCES
 	AltServerJitService.mm
 	AppDelegate.mm
 	BackgroundLayer.m
+	BarcodeScannerViewController.mm
 	CoverViewCell.m
 	CoverViewController.mm
 	DebuggerSimulator.cpp
@@ -115,6 +117,7 @@ set(OSX_HEADERS
 	AltServerJitService.h
 	AppDelegate.h
 	BackgroundLayer.h
+	BarcodeScannerViewController.h
 	CoverViewCell.h
 	CoverViewController.h
 	DebuggerSimulator.h
@@ -154,8 +157,11 @@ if(USE_GSH_VULKAN)
 	list(APPEND OSX_HEADERS GSH_VulkaniOS.h)
 endif()
 
+file(GLOB ARCADE_DEFS ${CMAKE_CURRENT_SOURCE_DIR}/../../arcadedefs/*.arcadedef)
+set_source_files_properties(${ARCADE_DEFS} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources/arcadedefs")
+
 # Add our Executable
-add_executable(Play MACOSX_BUNDLE ${OSX_SOURCES} ${OSX_HEADERS} ${OSX_RES})
+add_executable(Play MACOSX_BUNDLE ${OSX_SOURCES} ${OSX_HEADERS} ${OSX_RES} ${ARCADE_DEFS})
 target_compile_options(Play PRIVATE $<$<NOT:$<COMPILE_LANGUAGE:Swift>>:-x objective-c++ -fobjc-arc>)
 
 # Probably a better way to set the framework link libraries.
@@ -164,6 +170,7 @@ target_link_libraries(Play ${COREGRAPHICS_LIBRARY})
 target_link_libraries(Play ${GAMECONTROLLER_LIBRARY})
 target_link_libraries(Play ${QUARTZCORE_LIBRARY})
 target_link_libraries(Play ${IMAGEIO_LIBRARY})
+target_link_libraries(Play ${AVFOUNDATION_LIBRARY})
 target_link_libraries(Play ${UI_IOS_PROJECT_LIBS} "-ObjC -lsqlite3 -framework OpenAL")
 
 target_compile_definitions(Play PRIVATE ${UI_IOS_DEFINITIONS_LIST})

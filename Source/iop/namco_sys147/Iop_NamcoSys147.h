@@ -28,6 +28,7 @@ namespace Iop
 
 			void SetIoMode(IO_MODE);
 			void SetButton(unsigned int, unsigned int, PS2::CControllerInfo::BUTTON);
+			void SetBarcode(const std::string&);
 
 			//CPadInterface
 			void SetButtonState(unsigned int, PS2::CControllerInfo::BUTTON, bool, uint8*) override;

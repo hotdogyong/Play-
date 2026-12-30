@@ -1,4 +1,5 @@
 #include "ArcadeUtils.h"
+#include <algorithm>
 #include <nlohmann/json.hpp>
 #include "string_format.h"
 #include "PathUtils.h"
@@ -274,6 +275,19 @@ void ApplyParentDefValues(ARCADE_MACHINE_DEF& def, const ARCADE_MACHINE_DEF& par
 	}
 }
 
+ARCADE_MACHINE_DEF LoadArcadeMachineDefinition(const fs::path& arcadeDefFilename)
+{
+	auto arcadeDefsPath = Framework::PathUtils::GetAppResourcesPath() / "arcadedefs";
+	auto def = ReadArcadeMachineDefinition(arcadeDefsPath / arcadeDefFilename);
+	if(!def.parent.empty())
+	{
+		auto parentDefPath = arcadeDefsPath / (def.parent + ".arcadedef");
+		auto parentDef = ReadArcadeMachineDefinition(parentDefPath);
+		ApplyParentDefValues(def, parentDef);
+	}
+	return def;
+}
+
 void ArcadeUtils::RegisterArcadeMachines()
 {
 	auto arcadeDefsPath = Framework::PathUtils::GetAppResourcesPath() / "arcadedefs";
@@ -333,14 +347,7 @@ static CArcadeDriver* g_drivers[] =
 
 void ArcadeUtils::BootArcadeMachine(CPS2VM* virtualMachine, const fs::path& arcadeDefFilename)
 {
-	auto arcadeDefsPath = Framework::PathUtils::GetAppResourcesPath() / "arcadedefs";
-	auto def = ReadArcadeMachineDefinition(arcadeDefsPath / arcadeDefFilename);
-	if(!def.parent.empty())
-	{
-		auto parentDefPath = arcadeDefsPath / (def.parent + ".arcadedef");
-		auto parentDef = ReadArcadeMachineDefinition(parentDefPath);
-		ApplyParentDefValues(def, parentDef);
-	}
+	auto def = LoadArcadeMachineDefinition(arcadeDefFilename);
 
 	//Reset PS2VM
 	virtualMachine->Pause();
@@ -375,4 +382,45 @@ void ArcadeUtils::BootArcadeMachine(CPS2VM* virtualMachine, const fs::path& arca
 #endif
 
 	TryUpdateLastBootedTime(arcadeDefFilename);
+}
+
+bool ArcadeUtils::HasArcadeMachineFiles(const fs::path& arcadeDefFilename, const fs::path& arcadeRomsPath)
+{
+	try
+	{
+		auto def = LoadArcadeMachineDefinition(arcadeDefFilename);
+		auto baseId = def.parent.empty() ? def.id : def.parent;
+		if(!def.nandFileName.empty())
+		{
+			return fs::exists(arcadeRomsPath / baseId / def.nandFileName);
+		}
+		for(const auto& id : {def.id, baseId})
+		{
+			if(fs::exists(arcadeRomsPath / id) || fs::exists(arcadeRomsPath / (id + ".zip")))
+			{
+				return true;
+			}
+		}
+	}
+	catch(const std::exception& exception)
+	{
+		printf("Warning: Failed to check files for arcade machine '%s': %s\r\n",
+		       arcadeDefFilename.string().c_str(), exception.what());
+	}
+	return false;
+}
+
+bool ArcadeUtils::HasBarcodeReader()
+{
+	return std::any_of(std::begin(g_drivers), std::end(g_drivers),
+	                   [](auto driver) { return (driver != nullptr) && driver->HasBarcodeReader(); });
+}
+
+void ArcadeUtils::SendBarcode(const std::string& barcode)
+{
+	for(auto driver : g_drivers)
+	{
+		if((driver == nullptr) || !driver->HasBarcodeReader()) continue;
+		driver->SendBarcode(barcode);
+	}
 }

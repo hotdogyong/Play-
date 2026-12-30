@@ -4,6 +4,8 @@
 #import "SettingsViewController.h"
 #import "../ui_shared/BootablesProcesses.h"
 #import "../ui_shared/BootablesDbClient.h"
+#import "../ui_shared/ArcadeUtils.h"
+#import "AppConfig.h"
 #import "PathUtils.h"
 #import "BackgroundLayer.h"
 #import "CoverViewCell.h"
@@ -37,6 +39,27 @@ static bool IsJitAvailable()
 		}
 	}
 	return false;
+}
+
+static fs::path GetArcadeRomsPath()
+{
+	//Same as the default value of PREF_PS2_ARCADEROMS_DIRECTORY, which is only registered
+	//once a virtual machine has been created.
+	return CAppConfig::GetInstance().GetBasePath() / "arcaderoms";
+}
+
+static BootableArray GetAvailableBootables()
+{
+	//Every known arcade machine is registered in the database, only show those that can be started.
+	auto arcadeRomsPath = GetArcadeRomsPath();
+	auto bootables = BootablesDb::CClient::GetInstance().GetBootables();
+	bootables.erase(std::remove_if(bootables.begin(), bootables.end(),
+	                               [&](const auto& bootable) {
+		                               return BootableUtils::IsBootableArcadeDefPath(bootable.path) &&
+		                                      !ArcadeUtils::HasArcadeMachineFiles(bootable.path, arcadeRomsPath);
+	                               }),
+	                bootables.end());
+	return bootables;
 }
 
 @interface CoverViewController ()
@@ -96,6 +119,11 @@ static NSString* const reuseIdentifier = @"coverCell";
 	  });
 	  PurgeInexistingFiles();
 
+	  //Needs to be done after purging: arcade machines are registered using a path that's relative
+	  //to the app's resources and are seen as inexisting files.
+	  Framework::PathUtils::EnsurePathExists(GetArcadeRomsPath());
+	  ArcadeUtils::RegisterArcadeMachines();
+
 	  dispatch_async(dispatch_get_main_queue(), ^{
 		alert.message = @"Fetching game titles...";
 	  });
@@ -106,7 +134,7 @@ static NSString* const reuseIdentifier = @"coverCell";
 		  delete _bootables;
 		  _bootables = nullptr;
 	  }
-	  _bootables = new BootableArray(BootablesDb::CClient::GetInstance().GetBootables());
+	  _bootables = new BootableArray(GetAvailableBootables());
 
 	  //Done
 	  dispatch_async(dispatch_get_main_queue(), ^{

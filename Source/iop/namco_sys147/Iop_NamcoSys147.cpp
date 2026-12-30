@@ -88,6 +88,12 @@ void CSys147::SetButton(unsigned int switchIndex, unsigned int padNumber, PS2::C
 	m_switchBindings[{padNumber, button}] = switchIndex;
 }
 
+void CSys147::SetBarcode(const std::string& barcode)
+{
+	std::unique_lock barcodeMutexLock(m_barcodeMutex);
+	m_currentBarcode = barcode;
+}
+
 void CSys147::SetButtonState(unsigned int padNumber, PS2::CControllerInfo::BUTTON button, bool pressed, uint8* ram)
 {
 	const auto& binding = m_switchBindings.find({padNumber, button});
@@ -780,7 +786,6 @@ void CSys147::HandleIoServerRequest(const Framework::CHttpServer::Request& reque
 {
 	if(request.url.find("/sys147/barcode") == 0)
 	{
-		std::unique_lock barcodeMutexLock(m_barcodeMutex);
-		m_currentBarcode = std::string(reinterpret_cast<const char*>(request.body.data()), request.body.size());
+		SetBarcode(std::string(reinterpret_cast<const char*>(request.body.data()), request.body.size()));
 	}
 }
