@@ -1054,6 +1054,13 @@ void CGSH_OpenGL::SetupFramebuffer(uint64 frameReg, uint64 zbufReg, uint64 sciss
 	float projHeight = static_cast<float>(framebuffer->m_height);
 
 	MakeLinearZOrtho(m_vertexParams.projMatrix, 0, projWidth, 0, projHeight);
+
+	//The GS samples primitives at whole coordinates while OpenGL samples them at the center of pixels.
+	//Without this, the last column or row of primitives ending past a whole coordinate is missing.
+	//Stays slightly under half a pixel to keep edges that fall right on a sample on the proper side.
+	static const float sampleOffset = 1.0f - (1.0f / 128.0f);
+	m_vertexParams.projMatrix[12] += sampleOffset / (projWidth * m_fbScale);
+	m_vertexParams.projMatrix[13] += sampleOffset / (projHeight * m_fbScale);
 	m_validGlState &= ~GLSTATE_VERTEX_PARAMS;
 
 	m_renderState.scissorX = scissor.scax0;
