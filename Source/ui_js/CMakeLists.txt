@@ -24,6 +24,11 @@ if(NOT TARGET ui_shared)
 endif()
 list(APPEND UI_JS_PROJECT_LIBS ui_shared)
 
+if(TARGET sqlite3static)
+	#Everything needs to be built with thread support to be linked in the executable
+	target_compile_options(sqlite3static PRIVATE -pthread)
+endif()
+
 if(NOT TARGET gsh_opengl)
 	add_subdirectory(
 		${CMAKE_CURRENT_SOURCE_DIR}/../gs/GSH_OpenGL
