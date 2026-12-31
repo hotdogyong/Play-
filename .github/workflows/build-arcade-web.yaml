@@ -22,6 +22,8 @@ jobs:
       with:
         submodules: recursive
         fetch-depth: 0
+    - name: Patch Dependencies
+      run: git -C deps/CodeGen apply --verbose "$PWD/patches/CodeGen.patch"
     - name: Set Compiler Options
       # Exceptions implemented in JavaScript are slow, and vector instructions are needed to convert textures quickly.
       # Everything has to use the same options, including the dependencies.
@@ -40,6 +42,58 @@ jobs:
         name: arcade_web
         if-no-files-found: error
         path: site
+
+  # Checks that generated code does what it's supposed to.
+  test_core:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Setup Emscripten
+      uses: emscripten-core/setup-emsdk@v16
+      with:
+        version: 4.0.1
+    - name: Install Dependencies
+      run: |
+        sudo apt update
+        sudo apt install ninja-build
+    - name: Checkout
+      uses: actions/checkout@v7
+      with:
+        submodules: recursive
+        fetch-depth: 0
+    - name: Patch Dependencies
+      run: git -C deps/CodeGen apply --verbose "$PWD/patches/CodeGen.patch"
+    - name: Set Compiler Options
+      # Exceptions implemented in JavaScript are slow, and vector instructions are needed to convert textures quickly.
+      # Everything has to use the same options, including the dependencies.
+      run: |
+        sed -i 's/ -fexceptions"/ -fwasm-exceptions -msimd128"/' deps/Dependencies/cmake-modules/Header.cmake deps/CodeGen/CMakeLists.txt
+        test "$(grep -l -e '-fwasm-exceptions' deps/Dependencies/cmake-modules/Header.cmake deps/CodeGen/CMakeLists.txt | wc -l)" = 2
+    - name: Generate CMake Project
+      run: emcmake cmake --preset wasm-ninja -DBUILD_TESTS=ON -DBUILD_PSFPLAYER=OFF
+    - name: Build
+      run: cmake --build build_cmake/build/wasm-ninja --config Debug --target CodeGenTestSuite VuTest
+    - name: Collect Programs
+      run: |
+        mkdir programs
+        find build_cmake -path '*Debug*' \( -name 'CodeGenTestSuite.*' -o -name 'VuTest.*' \) \( -name '*.js' -o -name '*.wasm' \) -exec cp {} programs \;
+        ls -l programs
+    - name: Upload Programs
+      uses: actions/upload-artifact@v7
+      with:
+        name: core_tests
+        path: programs
+    - name: Install Browsers
+      working-directory: js/arcade_browser/test
+      run: |
+        npm install --no-save playwright
+        npx playwright install --with-deps chromium webkit
+    - name: Test (Chromium)
+      working-directory: js/arcade_browser/test
+      run: node core_tests.mjs chromium ../../../programs
+    - name: Test (WebKit)
+      if: success() || failure()
+      working-directory: js/arcade_browser/test
+      run: node core_tests.mjs webkit ../../../programs
 
   build_test_program:
     runs-on: ubuntu-latest

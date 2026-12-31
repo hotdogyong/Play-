@@ -7,6 +7,7 @@
 #include "make_unique.h"
 #include "string_format.h"
 #include "PS2VM.h"
+#include "EmulationStats.h"
 #include "PS2VM_Preferences.h"
 #include "ee/PS2OS.h"
 #include "ee/EeExecutor.h"
@@ -721,14 +722,18 @@ void CPS2VM::UpdateEe()
 
 	while(m_eeExecutionTicks > 0)
 	{
+		CEmulationStats::SetActivity(CEmulationStats::ACTIVITY_EE);
 		int executed = m_ee->ExecuteCpu(m_singleStepEe ? 1 : m_eeExecutionTicks);
 		if(m_ee->IsCpuIdle())
 		{
 			m_cpuUtilisation.eeIdleTicks += (m_eeExecutionTicks - executed);
+			CEmulationStats::Add(CEmulationStats::COUNTER_EE_IDLE_TICKS, m_eeExecutionTicks - executed);
 			executed = m_eeExecutionTicks;
 		}
 		m_cpuUtilisation.eeTotalTicks += executed;
+		CEmulationStats::Add(CEmulationStats::COUNTER_EE_TICKS, executed);
 
+		CEmulationStats::SetActivity(CEmulationStats::ACTIVITY_DMA);
 		m_ee->m_vpu0->Execute(m_singleStepVu0 ? 1 : executed);
 		m_ee->m_vpu1->Execute(m_singleStepVu1 ? 1 : executed);
 
@@ -743,6 +748,7 @@ void CPS2VM::UpdateEe()
 		if(m_ee->m_EE.m_executor->MustBreak()) break;
 #endif
 	}
+	CEmulationStats::SetActivity(CEmulationStats::ACTIVITY_OTHER);
 }
 
 void CPS2VM::UpdateIop()
@@ -750,6 +756,8 @@ void CPS2VM::UpdateIop()
 #ifdef PROFILE
 	CProfilerZone profilerZone(m_iopProfilerZone);
 #endif
+
+	CEmulationActivityScope activityScope(CEmulationStats::ACTIVITY_IOP);
 
 	while(m_iopExecutionTicks > 0)
 	{
@@ -776,6 +784,8 @@ void CPS2VM::UpdateSpu()
 #ifdef PROFILE
 	CProfilerZone profilerZone(m_spuProfilerZone);
 #endif
+
+	CEmulationActivityScope activityScope(CEmulationStats::ACTIVITY_SPU);
 
 	unsigned int blockOffset = (BLOCK_SIZE * m_currentSpuBlock);
 	int16* samplesSpu0 = m_samples + blockOffset;

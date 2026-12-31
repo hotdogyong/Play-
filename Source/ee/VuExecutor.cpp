@@ -1,6 +1,7 @@
 #include "VuExecutor.h"
 #include "VuBasicBlock.h"
 #include "VUShared.h"
+#include "../Ps2Const.h"
 #include "xxhash.h"
 
 // clang-format off
@@ -14,6 +15,45 @@ const CVuExecutor::BLOCK_COMPILE_HINTS CVuExecutor::g_blockCompileHints[] =
 CVuExecutor::CVuExecutor(CMIPS& context, uint32 maxAddress)
     : CGenericMipsExecutor(context, maxAddress, BLOCK_CATEGORY_PS2_VU)
 {
+	m_skipStickyFlags = CanSkipStickyFlags();
+}
+
+bool CVuExecutor::CanSkipStickyFlags() const
+{
+	//Updating sticky flags is something that has to be done for every FMAC instruction, but very few programs look at them.
+	//VU0's flags can also be used by the EE, but only microprograms can use VU1's.
+	return m_maxAddress == PS2::MICROMEM1SIZE;
+}
+
+bool CVuExecutor::HasStickyFlagsUsage() const
+{
+	enum
+	{
+		OP_FSEQ = 0x14,
+		OP_FSSET = 0x15,
+		OP_FSAND = 0x16,
+		OP_FSOR = 0x17,
+	};
+
+	auto map = m_context.m_pMemoryMap->GetInstructionMap(0);
+	assert(map && ((map->nEnd - map->nStart) >= (m_maxAddress - 1)));
+	auto instructions = reinterpret_cast<const uint32*>(map->pPointer);
+	uint32 instructionCount = m_maxAddress / sizeof(uint32);
+
+	for(uint32 i = 0; i < instructionCount; i += 2)
+	{
+		//Lower instruction is a constant if this is set
+		if(instructions[i + 1] & VUShared::VU_UPPEROP_BIT_I) continue;
+		switch(instructions[i] >> 25)
+		{
+		case OP_FSEQ:
+		case OP_FSSET:
+		case OP_FSAND:
+		case OP_FSOR:
+			return true;
+		}
+	}
+	return false;
 }
 
 void CVuExecutor::SetBlockNoClamping(BlockNoClampingSet blockNoClamping)
@@ -25,6 +65,7 @@ void CVuExecutor::Reset()
 {
 	m_cachedBlocks.clear();
 	m_blockNoClamping.clear();
+	m_skipStickyFlags = CanSkipStickyFlags();
 	CGenericMipsExecutor::Reset();
 }
 
@@ -69,6 +110,14 @@ BasicBlockPtr CVuExecutor::BlockFactory(CMIPS& context, uint32 begin, uint32 end
 		}
 	}
 
+	if(m_skipStickyFlags && HasStickyFlagsUsage())
+	{
+		//Everything needs to be built again if we find out that a program needs sticky flags
+		m_skipStickyFlags = false;
+		m_cachedBlocks.clear();
+		ClearActiveBlocksInRange(0, m_maxAddress, false);
+	}
+
 	//Totally new block, build it from scratch
 	auto result = std::make_shared<CVuBasicBlock>(context, begin, end, m_blockCategory);
 
@@ -82,6 +131,11 @@ BasicBlockPtr CVuExecutor::BlockFactory(CMIPS& context, uint32 begin, uint32 end
 	   blockNoClamping != std::end(m_blockNoClamping))
 	{
 		result->AddBlockCompileHints(VUShared::COMPILEHINT_NO_CLAMPING);
+	}
+
+	if(m_skipStickyFlags)
+	{
+		result->AddBlockCompileHints(VUShared::COMPILEHINT_SKIP_STICKY_UPDATE);
 	}
 
 	result->Compile();

@@ -1,12 +1,13 @@
 #pragma once
 
+#include <cstdio>
 #include "TestVm.h"
 
-#define TEST_VERIFY(a) \
-	if(!(a))           \
-	{                  \
-		int* p = 0;    \
-		(*p) = 0;      \
+#define TEST_VERIFY(a)                                                               \
+	if(!(a))                                                                         \
+	{                                                                                \
+		printf("Verification failed: '%s' (%s, line %d).\n", #a, __FILE__, __LINE__); \
+		CTest::m_failed = true;                                                      \
 	}
 
 class CTest
@@ -14,6 +15,8 @@ class CTest
 public:
 	virtual ~CTest() = default;
 	virtual void Execute(CTestVm&) = 0;
+
+	static inline bool m_failed = false;
 
 	enum Float : uint32
 	{

@@ -1,4 +1,5 @@
 #include "Ee_SubSystem.h"
+#include "../EmulationStats.h"
 #include "EeExecutor.h"
 #include "VuExecutor.h"
 #include "AppConfig.h"
@@ -257,8 +258,11 @@ int CSubSystem::ExecuteCpu(int quota)
 		switch(m_EE.m_State.nHasException)
 		{
 		case MIPS_EXCEPTION_SYSCALL:
+		{
+			CEmulationActivityScope activityScope(CEmulationStats::ACTIVITY_EE_OS);
 			m_os->HandleSyscall();
-			break;
+		}
+		break;
 		case MIPS_EXCEPTION_TLB:
 			m_os->HandleTLBException();
 			break;

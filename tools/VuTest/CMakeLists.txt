@@ -67,6 +67,15 @@ add_executable(VuTest
 	VuAssembler.h
 )
 target_link_libraries(VuTest PlayCore)
+if(EMSCRIPTEN)
+	target_link_options(VuTest PRIVATE "--bind")
+	target_link_options(VuTest PRIVATE "-sMODULARIZE=1")
+	target_link_options(VuTest PRIVATE "-sEXPORT_NAME=VuTest")
+	target_link_options(VuTest PRIVATE "-sEXIT_RUNTIME=1")
+	target_link_options(VuTest PRIVATE "-sWASM_BIGINT")
+	target_link_options(VuTest PRIVATE "-sALLOW_TABLE_GROWTH")
+	target_link_options(VuTest PRIVATE "-sALLOW_MEMORY_GROWTH")
+endif()
 add_test(NAME VuTest
 	COMMAND VuTest
 )

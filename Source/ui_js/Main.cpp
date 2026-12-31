@@ -3,6 +3,7 @@
 #include <emscripten.h>
 #include <emscripten/bind.h>
 #include "Ps2VmJs.h"
+#include "EmulationSampler.h"
 #include "GSH_OpenGLJs.h"
 #include "sound/SH_OpenAL/SH_OpenALProxy.h"
 #include "input/PH_GenericInput.h"
@@ -19,6 +20,7 @@ CGSHandler::NewFrameEvent::Connection g_gsNewFrameConnection;
 EMSCRIPTEN_WEBGL_CONTEXT_HANDLE g_context = 0;
 std::shared_ptr<CInputProviderEmscripten> g_inputProvider;
 CSH_OpenAL* g_soundHandler = nullptr;
+CEmulationSampler* g_emulationSampler = nullptr;
 
 int main(int argc, const char** argv)
 {
@@ -137,6 +139,8 @@ extern "C" void initVm()
 
 	result = emscripten_set_keyup_callback("#outputCanvas", nullptr, false, &keyboardCallback);
 	assert(result == EMSCRIPTEN_RESULT_SUCCESS);
+
+	g_emulationSampler = new CEmulationSampler(*g_virtualMachine);
 }
 
 void bootElf(std::string path)
@@ -237,6 +241,68 @@ emscripten::val fetchPerfCounters()
 	return result;
 }
 
+//Returns how many times the emulation thread was seen doing something since the last call, along with the addresses
+//of the code that was running most often.
+emscripten::val fetchEmulationStats()
+{
+	static const std::pair<const char*, CEmulationStats::ACTIVITY> activities[] =
+	    {
+	        {"other", CEmulationStats::ACTIVITY_OTHER},
+	        {"wait", CEmulationStats::ACTIVITY_WAIT},
+	        {"gsWait", CEmulationStats::ACTIVITY_GS_WAIT},
+	        {"ee", CEmulationStats::ACTIVITY_EE},
+	        {"eeOs", CEmulationStats::ACTIVITY_EE_OS},
+	        {"vu0", CEmulationStats::ACTIVITY_VU0},
+	        {"vu1", CEmulationStats::ACTIVITY_VU1},
+	        {"vu1Packet", CEmulationStats::ACTIVITY_VU1_PACKET},
+	        {"dma", CEmulationStats::ACTIVITY_DMA},
+	        {"iop", CEmulationStats::ACTIVITY_IOP},
+	        {"spu", CEmulationStats::ACTIVITY_SPU},
+	        {"blockCreate", CEmulationStats::ACTIVITY_BLOCK_CREATE},
+	    };
+	static const std::pair<const char*, CEmulationStats::COUNTER> counters[] =
+	    {
+	        {"eeTicks", CEmulationStats::COUNTER_EE_TICKS},
+	        {"eeIdleTicks", CEmulationStats::COUNTER_EE_IDLE_TICKS},
+	        {"eeBlocks", CEmulationStats::COUNTER_EE_BLOCKS},
+	        {"iopBlocks", CEmulationStats::COUNTER_IOP_BLOCKS},
+	        {"vuBlocks", CEmulationStats::COUNTER_VU_BLOCKS},
+	        {"vu1Programs", CEmulationStats::COUNTER_VU1_PROGRAMS},
+	    };
+	static_assert(std::size(activities) == CEmulationStats::ACTIVITY_MAX);
+	static_assert(std::size(counters) == CEmulationStats::COUNTER_MAX);
+
+	auto samples = g_emulationSampler->Fetch(24);
+	auto result = emscripten::val::object();
+
+	auto activityValues = emscripten::val::object();
+	for(const auto& [name, activity] : activities)
+	{
+		activityValues.set(name, samples.activities[activity]);
+	}
+	result.set("activities", activityValues);
+
+	auto counterValues = emscripten::val::object();
+	for(const auto& [name, counter] : counters)
+	{
+		counterValues.set(name, CEmulationStats::Fetch(counter));
+	}
+	result.set("counters", counterValues);
+
+	auto hotspots = emscripten::val::array();
+	for(const auto& hotspot : samples.hotspots)
+	{
+		auto item = emscripten::val::object();
+		item.set("activity", std::string(activities[hotspot.activity].first));
+		item.set("address", hotspot.address);
+		item.set("count", hotspot.sampleCount);
+		hotspots.call<void>("push", item);
+	}
+	result.set("hotspots", hotspots);
+
+	return result;
+}
+
 int getDrawCalls()
 {
 	return CStatsManager::GetInstance().GetDrawCalls();
@@ -267,6 +333,7 @@ EMSCRIPTEN_BINDINGS(Play)
 	function("getPipelines", &getPipelines);
 	function("preparePipelines", &preparePipelines);
 	function("fetchPerfCounters", &fetchPerfCounters);
+	function("fetchEmulationStats", &fetchEmulationStats);
 	function("getDrawCalls", &getDrawCalls);
 	function("getFrames", &getFrames);
 	function("clearStats", &clearStats);

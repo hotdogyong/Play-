@@ -455,6 +455,7 @@ set(COMMON_SRC_FILES
 	MailBox.cpp
 	MailBox.h
 	PerfCounters.h
+	EmulationStats.h
 	MemoryMap.cpp
 	MemoryMap.h
 	MemoryUtils.cpp

@@ -25,6 +25,19 @@
 #include "StallTest6.h"
 #include "TriAceTest.h"
 
+#ifdef __EMSCRIPTEN__
+#include "Jitter_CodeGen_Wasm.h"
+#include "BasicBlock.h"
+#include "MemoryUtils.h"
+
+static void RegisterExternalFunctions()
+{
+	Jitter::CWasmFunctionRegistry::RegisterFunction(reinterpret_cast<uintptr_t>(&EmptyBlockHandler), "_EmptyBlockHandler", "vi");
+	Jitter::CWasmFunctionRegistry::RegisterFunction(reinterpret_cast<uintptr_t>(&MemoryUtils_GetWordProxy), "_MemoryUtils_GetWordProxy", "iii");
+	Jitter::CWasmFunctionRegistry::RegisterFunction(reinterpret_cast<uintptr_t>(&MemoryUtils_SetWordProxy), "_MemoryUtils_SetWordProxy", "viii");
+}
+#endif
+
 typedef std::function<CTest*()> TestFactoryFunction;
 
 // clang-format off
@@ -50,7 +63,10 @@ static const TestFactoryFunction s_factories[] =
 	[]() { return new CStallTest4(); },
 	[]() { return new CStallTest5(); },
 	[]() { return new CStallTest6(); },
+#ifndef __EMSCRIPTEN__
+	//Accurate additions are not available on this platform
 	[]() { return new CTriAceTest(); },
+#endif
 };
 // clang-format on
 
@@ -58,6 +74,10 @@ int main(int argc, const char** argv)
 {
 	fesetround(FE_TOWARDZERO);
 	FpUtils::SetDenormalHandlingMode();
+
+#ifdef __EMSCRIPTEN__
+	RegisterExternalFunctions();
+#endif
 
 	auto virtualMachine = std::make_unique<CTestVm>();
 
@@ -68,5 +88,6 @@ int main(int argc, const char** argv)
 		test->Execute(*virtualMachine);
 		delete test;
 	}
-	return 0;
+	printf("%s\n", CTest::m_failed ? "Some tests failed." : "All tests passed.");
+	return CTest::m_failed ? 1 : 0;
 }

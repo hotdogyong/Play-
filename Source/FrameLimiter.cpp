@@ -2,6 +2,7 @@
 #include <cassert>
 #include <thread>
 #include "PerfCounters.h"
+#include "EmulationStats.h"
 
 //Maximum delay that we'll try to catch up
 constexpr auto MAX_LATENESS = std::chrono::milliseconds(50);
@@ -50,6 +51,7 @@ void CFrameLimiter::EndFrame()
 
 		if(currentTime < m_nextFrameTime)
 		{
+			CEmulationActivityScope activityScope(CEmulationStats::ACTIVITY_WAIT);
 #ifdef _WIN32
 			{
 				auto delay = std::chrono::duration_cast<std::chrono::microseconds>(m_nextFrameTime - currentTime);

@@ -1,4 +1,5 @@
 #include "Vpu.h"
+#include "../EmulationStats.h"
 #include "make_unique.h"
 #include "string_format.h"
 #include "Log.h"
@@ -50,6 +51,8 @@ void CVpu::Execute(int32 quota)
 #ifdef PROFILE
 	CProfilerZone profilerZone(m_vuProfilerZone);
 #endif
+
+	CEmulationActivityScope activityScope((m_number == 0) ? CEmulationStats::ACTIVITY_VU0 : CEmulationStats::ACTIVITY_VU1);
 
 	m_ctx->m_executor->Execute(quota);
 	switch(m_ctx->m_State.nHasException)
@@ -193,6 +196,11 @@ void CVpu::ExecuteMicroProgram(uint32 nAddress)
 {
 	CLog::GetInstance().Print(LOG_NAME, "Starting microprogram execution at 0x%08X.\r\n", nAddress);
 
+	if(m_number == 1)
+	{
+		CEmulationStats::Add(CEmulationStats::COUNTER_VU1_PROGRAMS, 1);
+	}
+
 	m_ctx->m_State.nPC = nAddress;
 	m_ctx->m_State.pipeTime = 0;
 	m_ctx->m_State.pipeFmacWrite[0] = {};
@@ -227,6 +235,8 @@ void CVpu::InvalidateMicroProgram(uint32 start, uint32 end)
 
 void CVpu::ProcessXgKick(uint32 address)
 {
+	CEmulationActivityScope activityScope(CEmulationStats::ACTIVITY_VU1_PACKET);
+
 	address &= 0x3FF;
 	address *= 0x10;
 

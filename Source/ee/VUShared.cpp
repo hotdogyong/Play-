@@ -254,6 +254,10 @@ void VUShared::MakeComparableFromFloat(CMipsJitter* codeGen)
 
 void VUShared::TestSZFlags(CMipsJitter* codeGen, uint8 dest, size_t regOffset, uint32 relativePipeTime, uint32 compileHints)
 {
+	bool updateMac = (compileHints & COMPILEHINT_SKIP_FMAC_UPDATE) == 0;
+	bool updateSticky = (compileHints & COMPILEHINT_SKIP_STICKY_UPDATE) == 0;
+	if(!updateMac && !updateSticky) return;
+
 	codeGen->MD_PushRel(regOffset);
 	codeGen->MD_MakeSignZero();
 
@@ -264,7 +268,7 @@ void VUShared::TestSZFlags(CMipsJitter* codeGen, uint8 dest, size_t regOffset, u
 		codeGen->And();
 	}
 
-	//Update sticky flags
+	if(updateSticky)
 	{
 		codeGen->PushTop();
 
@@ -285,7 +289,7 @@ void VUShared::TestSZFlags(CMipsJitter* codeGen, uint8 dest, size_t regOffset, u
 		QueueInFlagPipeline(g_pipeInfoSticky, codeGen, LATENCY_MAC, relativePipeTime);
 	}
 
-	if((compileHints & COMPILEHINT_SKIP_FMAC_UPDATE) == 0)
+	if(updateMac)
 	{
 		QueueInFlagPipeline(g_pipeInfoMac, codeGen, LATENCY_MAC, relativePipeTime);
 	}

@@ -3,6 +3,7 @@
 #include <unordered_set>
 #include "MIPS.h"
 #include "BasicBlock.h"
+#include "EmulationStats.h"
 
 #include "BlockLookupOneWay.h"
 #include "BlockLookupTwoWay.h"
@@ -47,7 +48,10 @@ public:
 		context.m_emptyBlockHandler =
 		    [&](CMIPS* context) {
 			    uint32 address = m_context.m_State.nPC & m_addressMask;
-			    PartitionFunction(address);
+			    {
+				    CEmulationActivityScope activityScope(CEmulationStats::ACTIVITY_BLOCK_CREATE);
+				    PartitionFunction(address);
+			    }
 			    auto block = FindBlockStartingAt(address);
 			    assert(!block->IsEmpty());
 			    block->Execute();
@@ -63,12 +67,15 @@ public:
 		m_mustBreak = false;
 		m_initQuota = cycles;
 #endif
+		uint32 executedBlocks = 0;
 		while(m_context.m_State.nHasException == 0)
 		{
 			uint32 address = m_context.m_State.nPC & m_addressMask;
 			auto block = m_blockLookup.FindBlockAt(address);
 			block->Execute();
+			executedBlocks++;
 		}
+		CountExecutedBlocks(executedBlocks);
 		m_context.m_State.nHasException &= ~MIPS_EXCEPTION_STATUS_QUOTADONE;
 #ifdef DEBUGGER_INCLUDED
 		if(m_context.m_State.nHasException == MIPS_EXCEPTION_BREAKPOINT)
@@ -150,6 +157,24 @@ protected:
 		}
 	}
 
+	void CountExecutedBlocks(uint32 count)
+	{
+		switch(m_blockCategory)
+		{
+		case BLOCK_CATEGORY_PS2_EE:
+			CEmulationStats::Add(CEmulationStats::COUNTER_EE_BLOCKS, count);
+			break;
+		case BLOCK_CATEGORY_PS2_IOP:
+			CEmulationStats::Add(CEmulationStats::COUNTER_IOP_BLOCKS, count);
+			break;
+		case BLOCK_CATEGORY_PS2_VU:
+			CEmulationStats::Add(CEmulationStats::COUNTER_VU_BLOCKS, count);
+			break;
+		default:
+			break;
+		}
+	}
+
 	virtual BasicBlockPtr BlockFactory(CMIPS& context, uint32 start, uint32 end)
 	{
 		auto result = std::make_shared<CBasicBlock>(context, start, end, m_blockCategory);
@@ -159,6 +184,11 @@ protected:
 
 	void SetupBlockLinks(uint32 startAddress, uint32 endAddress, uint32 branchAddress)
 	{
+#ifdef __EMSCRIPTEN__
+		//Blocks can't be linked together on this platform, don't waste time keeping track of links
+		return;
+#endif
+
 		auto block = m_blockLookup.FindBlockAt(startAddress);
 
 		{

@@ -4,6 +4,7 @@
 	"name": "Animal Kaiser Evolution 3",
 	"driver": "sys147",
 	"boot": "atfile0:main.elf",
+	"idleLoopBlocks": ["0x001AF320", "0x001AF324"],
 	"patches":
 	[
 		{

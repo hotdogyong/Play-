@@ -140,6 +140,7 @@ bool CEeBasicBlock::IsCodeIdleLoopBlock() const
 		case OP_LBU:
 		case OP_ADDIU:
 		case OP_SLTIU:
+		case OP_ANDI:
 		case OP_XORI:
 			newUse = (1 << rs);
 			newDef = (1 << rt);

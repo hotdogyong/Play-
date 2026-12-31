@@ -28,8 +28,13 @@ protected:
 	BasicBlockPtr BlockFactory(CMIPS&, uint32, uint32) override;
 	void PartitionFunction(uint32) override;
 
+	bool CanSkipStickyFlags() const;
+	bool HasStickyFlagsUsage() const;
+
 	static const BLOCK_COMPILE_HINTS g_blockCompileHints[];
 	CachedBlockMap m_cachedBlocks;
 
 	BlockNoClampingSet m_blockNoClamping;
+
+	bool m_skipStickyFlags = false;
 };

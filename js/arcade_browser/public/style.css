@@ -119,9 +119,22 @@ button[aria-pressed="true"] {
   white-space: nowrap;
 }
 
-#perf th {
+#perf th,
+#perf dt {
   color: var(--muted);
   font-weight: 400;
+}
+
+#perf dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 3px 16px;
+  margin: 0;
+  padding: 6px 8px;
+}
+
+#perf dd {
+  margin: 0;
 }
 
 .spacer {

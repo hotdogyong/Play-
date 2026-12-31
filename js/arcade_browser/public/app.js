@@ -623,6 +623,22 @@ const PERF_COLUMNS = [
   ["略過", (sample) => sample.counters.droppedPresent.count],
 ];
 
+// What the emulator can be busy with, along with what's shown for it.
+const PERF_ACTIVITIES = {
+  ee: "主程式",
+  eeOs: "系統",
+  vu0: "向量0",
+  vu1: "向量1",
+  vu1Packet: "送繪圖",
+  dma: "傳輸",
+  iop: "周邊",
+  spu: "音效",
+  blockCreate: "換程式",
+  gsWait: "等繪圖",
+  other: "其他",
+};
+const PERF_HOTSPOT_COUNT = 10;
+
 const perf = { history: [], lastTime: 0, pipelines: "" };
 
 function formatFrameTime(sample, time) {
@@ -638,6 +654,47 @@ function perfSeverity(sample) {
   return Math.max((1 - sample.speed) * 1000, sample.counters.emulation.maxTime - 1000 / FRAMES_PER_SECOND);
 }
 
+// Combines the seconds during which the game was too slow, since that's what needs to be improved.
+function perfDetails() {
+  const slow = perf.history.filter((sample) => sample.speed < 0.9);
+  const samples = slow.length !== 0 ? slow : perf.history;
+  const frames = Math.max(samples.reduce((sum, sample) => sum + sample.counters.emulation.count, 0), 1);
+  const emulationTime = samples.reduce((sum, sample) => sum + sample.counters.emulation.time, 0);
+  const activities = {};
+  const counters = {};
+  const hotspots = {};
+  for (const { emulation } of samples) {
+    for (const [name, count] of Object.entries(emulation.activities)) activities[name] = (activities[name] ?? 0) + count;
+    for (const [name, count] of Object.entries(emulation.counters)) counters[name] = (counters[name] ?? 0) + count;
+    for (const { activity, address, count } of emulation.hotspots) {
+      const name = `${PERF_ACTIVITIES[activity]} ${address.toString(16)}`;
+      hotspots[name] = (hotspots[name] ?? 0) + count;
+    }
+  }
+  delete activities.wait;
+  const total = Math.max(Object.values(activities).reduce((sum, count) => sum + count, 0), 1);
+  const toPercent = (count) => `${((count * 100) / total).toFixed(1)}%`;
+  const sortByCount = (values) => Object.entries(values).filter(([, count]) => count !== 0).sort((a, b) => b[1] - a[1]);
+  const perFrame = (name) => Math.round((counters[name] ?? 0) / frames).toLocaleString("zh-TW");
+
+  return {
+    [slow.length !== 0 ? `變慢的 ${slow.length} 秒花在哪` : "時間花在哪"]: sortByCount(activities)
+      .map(([name, count]) => `${PERF_ACTIVITIES[name]} ${((count / total) * (emulationTime / frames)).toFixed(1)} ms`)
+      .join("、"),
+    最常執行的位置: sortByCount(hotspots)
+      .slice(0, PERF_HOTSPOT_COUNT)
+      .map(([name, count]) => `${name}（${toPercent(count)}）`)
+      .join("、"),
+    每格工作量: [
+      `主程式閒置 ${Math.round(((counters.eeIdleTicks ?? 0) * 100) / Math.max(counters.eeTicks ?? 0, 1))}%`,
+      `主程式 ${perFrame("eeBlocks")} 段`,
+      `周邊 ${perFrame("iopBlocks")} 段`,
+      `向量 ${perFrame("vuBlocks")} 段`,
+      `向量程式 ${perFrame("vu1Programs")} 次`,
+    ].join("、"),
+  };
+}
+
 function showPerf() {
   const slowest = [...perf.history].sort((a, b) => perfSeverity(b) - perfSeverity(a)).slice(0, PERF_SLOWEST_COUNT);
   const createRow = (sample) => {
@@ -647,6 +704,15 @@ function showPerf() {
   };
   $("perfNow").replaceChildren(...perf.history.slice(-1).map(createRow));
   $("perfSlowest").replaceChildren(...slowest.map(createRow));
+  $("perfDetails").replaceChildren(
+    ...Object.entries(perfDetails()).flatMap(([name, value]) => {
+      const term = document.createElement("dt");
+      const description = document.createElement("dd");
+      term.textContent = name;
+      description.textContent = value;
+      return [term, description];
+    })
+  );
 }
 
 function updatePerf() {
@@ -656,13 +722,14 @@ function updatePerf() {
   const frames = play.getFrames();
   const drawCalls = play.getDrawCalls();
   const counters = play.fetchPerfCounters();
+  const emulation = play.fetchEmulationStats();
   play.clearStats();
   $("fps").hidden = !running;
   if (!running || document.hidden) return;
 
   const fps = frames / elapsed;
   $("fps").textContent = `${Math.round(fps)} 畫面/秒`;
-  perf.history.push({ time: new Date(), fps, speed: counters.emulation.count / elapsed / FRAMES_PER_SECOND, drawCalls, counters });
+  perf.history.push({ time: new Date(), fps, speed: counters.emulation.count / elapsed / FRAMES_PER_SECOND, drawCalls, counters, emulation });
   if (perf.history.length > PERF_HISTORY_LENGTH) perf.history.shift();
   if (!$("perf").hidden) showPerf();
 }

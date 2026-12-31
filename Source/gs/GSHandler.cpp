@@ -2,6 +2,7 @@
 #include <string.h>
 #include <functional>
 #include "AppConfig.h"
+#include "../EmulationStats.h"
 #include "Log.h"
 #include "../states/MemoryStateFile.h"
 #include "../states/RegisterStateFile.h"
@@ -2195,6 +2196,7 @@ void CGSHandler::SendGSCall(const CMailBox::FunctionType& function, bool waitFor
 	if(waitForCompletion)
 	{
 		CPerfTimer perfTimer(CPerfCounters::COUNTER_GS_WAIT);
+		CEmulationActivityScope activityScope(CEmulationStats::ACTIVITY_GS_WAIT);
 		m_mailBox.SendCall(function, true);
 	}
 	else

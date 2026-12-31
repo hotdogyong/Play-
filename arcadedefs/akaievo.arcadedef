@@ -28,6 +28,7 @@
 		"119": "1:dpad_left"
 	},
 	"boot": "atfile0:main.elf",
+	"idleLoopBlocks": ["0x001AF320", "0x001AF324"],
 	"patches":
 	[
 		{
