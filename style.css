@@ -97,6 +97,33 @@ button[aria-pressed="true"] {
   font-variant-numeric: tabular-nums;
 }
 
+#perf {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+  overflow-x: auto;
+  background: rgb(20 22 26 / 88%);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+#perf table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+#perf th,
+#perf td {
+  padding: 3px 8px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+#perf th {
+  color: var(--muted);
+  font-weight: 400;
+}
+
 .spacer {
   flex: 1;
 }
