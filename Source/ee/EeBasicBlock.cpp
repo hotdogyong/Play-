@@ -1,5 +1,6 @@
 #include "EeBasicBlock.h"
 #include "offsetof_def.h"
+#include "MA_EE.h"
 
 void CEeBasicBlock::SetFpRoundingMode(Jitter::CJitter::ROUNDINGMODE fpRoundingMode)
 {
@@ -9,6 +10,25 @@ void CEeBasicBlock::SetFpRoundingMode(Jitter::CJitter::ROUNDINGMODE fpRoundingMo
 void CEeBasicBlock::SetIsIdleLoopBlock()
 {
 	m_isIdleLoopBlock = true;
+}
+
+uint32 CEeBasicBlock::GetCompileVariant() const
+{
+	assert((m_fpRoundingMode & ~COMPILE_VARIANT_ROUNDING_MODE_MASK) == 0);
+	uint32 variant = CBasicBlock::GetCompileVariant() | m_fpRoundingMode;
+	if(m_isIdleLoopBlock || IsCodeIdleLoopBlock())
+	{
+		variant |= COMPILE_VARIANT_IDLE_LOOP;
+	}
+	if(m_blockCompileHints & CMA_EE::COMPILEHINT_FPU_USE_ACCURATE_ADD_SUB)
+	{
+		variant |= COMPILE_VARIANT_ACCURATE_ADD_SUB;
+	}
+	if(m_context.m_TLBExceptionChecker != nullptr)
+	{
+		variant |= COMPILE_VARIANT_TLB;
+	}
+	return variant;
 }
 
 void CEeBasicBlock::CompileProlog(CMipsJitter* jitter)

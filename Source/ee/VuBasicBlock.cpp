@@ -3,6 +3,7 @@
 #include "offsetof_def.h"
 #include "MemoryUtils.h"
 #include "Vpu.h"
+#include "../Ps2Const.h"
 
 CVuBasicBlock::CVuBasicBlock(CMIPS& context, uint32 begin, uint32 end, BLOCK_CATEGORY category)
     : CBasicBlock(context, begin, end, category)
@@ -12,6 +13,51 @@ CVuBasicBlock::CVuBasicBlock(CMIPS& context, uint32 begin, uint32 end, BLOCK_CAT
 bool CVuBasicBlock::IsLinkable() const
 {
 	return m_isLinkable;
+}
+
+uint32 CVuBasicBlock::GetCompileVariant() const
+{
+	//Branches are always relative, looping on itself is something that only depends on instructions
+	assert((m_blockCompileHints & ~COMPILE_VARIANT_HINTS_MASK) == 0);
+	uint32 variant = m_blockCompileHints;
+	if(static_cast<CMA_VU*>(m_context.m_pArch)->GetVuMemAddressMask() == (PS2::VUMEM1SIZE - 1))
+	{
+		variant |= COMPILE_VARIANT_VU1;
+	}
+	return variant;
+}
+
+std::vector<uint32> CVuBasicBlock::GetReferencedAddresses() const
+{
+	//Some instructions outside of the block are used when delay slots are in unusual situations, see CompileRange
+	if((m_end - m_begin) < 0x0C) return {};
+	uint32 delaySlotAddr = m_end - 4;
+	uint32 branchOpcodeAddr = delaySlotAddr - 8;
+	uint32 delaySlotOpcodeLo = m_context.m_pMemoryMap->GetInstruction(delaySlotAddr + 0);
+	uint32 delaySlotOpcodeHi = m_context.m_pMemoryMap->GetInstruction(delaySlotAddr + 4);
+	uint32 branchOpcodeLo = m_context.m_pMemoryMap->GetInstruction(branchOpcodeAddr);
+	std::vector<uint32> result;
+	const auto addReference = [&result](uint32 address) {
+		result.push_back(address + 0);
+		result.push_back(address + 4);
+	};
+	if(IsConditionalBranch(delaySlotOpcodeLo))
+	{
+		if(IsNonConditionalBranch(branchOpcodeLo))
+		{
+			addReference(branchOpcodeAddr + VUShared::GetBranch(branchOpcodeLo & 0x7FF) + 8);
+		}
+	}
+	else if((delaySlotOpcodeHi & VUShared::VU_UPPEROP_BIT_E) && IsConditionalBranch(branchOpcodeLo))
+	{
+		addReference(delaySlotAddr + 8);
+	}
+	//Instruction before a conditional branch is checked by ComputeIntegerBranchDelayInfo
+	if((branchOpcodeAddr == m_begin) && (m_begin >= 8) && IsConditionalBranch(branchOpcodeLo))
+	{
+		addReference(m_begin - 8);
+	}
+	return result;
 }
 
 void CVuBasicBlock::CompileRange(CMipsJitter* jitter)

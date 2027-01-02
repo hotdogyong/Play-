@@ -43,6 +43,11 @@ extern "C"
 
 #define INVALID_LINK_SLOT (~0U)
 
+#if defined(AOT_BUILD_CACHE) || defined(AOT_LIBRARY_ENABLED) || defined(CODEGEN_USE_INTERPRETER) || defined(__EMSCRIPTEN__)
+//Code can't be modified once it's been generated
+#define BLOCK_LINKING_DISABLED
+#endif
+
 CBasicBlock::CBasicBlock(CMIPS& context, uint32 begin, uint32 end, BLOCK_CATEGORY category)
     : m_begin(begin)
     , m_end(end)
@@ -77,6 +82,27 @@ void CBasicBlock::SetAotBlockOutputStream(Framework::CStdStream* outputStream)
 
 void CBasicBlock::Compile()
 {
+#ifdef AOT_LIBRARY_ENABLED
+	bool canUseLibrary = !IsEmpty();
+#ifdef DEBUGGER_INCLUDED
+	canUseLibrary = canUseLibrary && !HasBreakpoint();
+#endif
+	if(canUseLibrary)
+	{
+		auto& library = Aot::CLibrary::GetInstance();
+		auto blockInfo = GetAotBlockInfo();
+		auto blockKey = blockInfo.GetKey();
+		m_aotFunction = library.FindBlock(blockKey);
+		if(m_aotFunction) return;
+		library.ReportMissingBlock(blockKey, blockInfo);
+		if(library.IsScanOnly())
+		{
+			m_aotFunction = [](void*) { assert(false); };
+			return;
+		}
+	}
+#endif
+
 #ifndef AOT_USE_CACHE
 
 	CPerfTimer perfTimer(CPerfCounters::COUNTER_BLOCK_COMPILE);
@@ -194,6 +220,56 @@ void CBasicBlock::AddBlockCompileHints(uint32 compileHints)
 	m_blockCompileHints |= compileHints;
 }
 
+Aot::BLOCK_INFO CBasicBlock::GetAotBlockInfo() const
+{
+	assert(!IsEmpty());
+	Aot::BLOCK_INFO result;
+	auto variant = GetCompileVariant();
+	assert((m_category & variant) == 0);
+	result.category = m_category | variant;
+	result.begin = m_begin;
+	result.code.reserve(((m_end - m_begin) / 4) + 1);
+	for(uint32 address = m_begin; address <= m_end; address += 4)
+	{
+		result.code.push_back(m_context.m_pMemoryMap->GetInstruction(address));
+	}
+	for(auto address : GetReferencedAddresses())
+	{
+		result.references.push_back(std::make_pair(address, m_context.m_pMemoryMap->GetInstruction(address)));
+	}
+	return result;
+}
+
+uint32 CBasicBlock::GetCompileVariant() const
+{
+	return LoopsOnItself() ? COMPILE_VARIANT_LOOPS_ON_ITSELF : 0;
+}
+
+std::vector<uint32> CBasicBlock::GetReferencedAddresses() const
+{
+	return {};
+}
+
+bool CBasicBlock::LoopsOnItself() const
+{
+	if(m_begin == m_end)
+	{
+		return false;
+	}
+	uint32 branchInstAddr = m_end - 4;
+	uint32 inst = m_context.m_pMemoryMap->GetInstruction(branchInstAddr);
+	if(m_context.m_pArch->IsInstructionBranch(&m_context, branchInstAddr, inst) != MIPS_BRANCH_NORMAL)
+	{
+		return false;
+	}
+	uint32 target = m_context.m_pArch->GetInstructionEffectiveAddress(&m_context, branchInstAddr, inst);
+	if(target == MIPS_INVALID_PC)
+	{
+		return false;
+	}
+	return target == m_begin;
+}
+
 void CBasicBlock::CompileRange(CMipsJitter* jitter)
 {
 	if(IsEmpty())
@@ -202,24 +278,7 @@ void CBasicBlock::CompileRange(CMipsJitter* jitter)
 		return;
 	}
 
-	bool loopsOnItself = [&]() {
-		if(m_begin == m_end)
-		{
-			return false;
-		}
-		uint32 branchInstAddr = m_end - 4;
-		uint32 inst = m_context.m_pMemoryMap->GetInstruction(branchInstAddr);
-		if(m_context.m_pArch->IsInstructionBranch(&m_context, branchInstAddr, inst) != MIPS_BRANCH_NORMAL)
-		{
-			return false;
-		}
-		uint32 target = m_context.m_pArch->GetInstructionEffectiveAddress(&m_context, branchInstAddr, inst);
-		if(target == MIPS_INVALID_PC)
-		{
-			return false;
-		}
-		return target == m_begin;
-	}();
+	bool loopsOnItself = LoopsOnItself();
 
 	m_context.m_pArch->SetCompileHints(m_blockCompileHints);
 
@@ -300,7 +359,7 @@ void CBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
 		}
 		else
 		{
-#if !defined(AOT_BUILD_CACHE) && !defined(__EMSCRIPTEN__)
+#ifndef BLOCK_LINKING_DISABLED
 			jitter->PushRel(offsetof(CMIPS, m_State.nHasException));
 			jitter->PushCst(0);
 			jitter->BeginIf(Jitter::CONDITION_EQ);
@@ -318,7 +377,7 @@ void CBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
 		jitter->Add();
 		jitter->PullRel(offsetof(CMIPS, m_State.nPC));
 
-#if !defined(AOT_BUILD_CACHE) && !defined(__EMSCRIPTEN__)
+#ifndef BLOCK_LINKING_DISABLED
 		jitter->PushRel(offsetof(CMIPS, m_State.nHasException));
 		jitter->PushCst(0);
 		jitter->BeginIf(Jitter::CONDITION_EQ);
@@ -333,7 +392,16 @@ void CBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
 
 void CBasicBlock::Execute()
 {
-	m_function(&m_context);
+#ifdef AOT_LIBRARY_ENABLED
+	if(m_aotFunction)
+	{
+		m_aotFunction(&m_context);
+	}
+	else
+#endif
+	{
+		m_function(&m_context);
+	}
 
 	assert(m_context.m_State.nGPR[0].nV0 == 0);
 	assert(m_context.m_State.nGPR[0].nV1 == 0);
@@ -359,6 +427,9 @@ uint32 CBasicBlock::GetEndAddress() const
 
 bool CBasicBlock::IsCompiled() const
 {
+#ifdef AOT_LIBRARY_ENABLED
+	if(m_aotFunction) return true;
+#endif
 #ifndef AOT_USE_CACHE
 	return !m_function.IsEmpty();
 #else
@@ -401,7 +472,7 @@ void CBasicBlock::SetOutLink(LINK_SLOT linkSlot, BlockOutLinkPointer link)
 
 void CBasicBlock::LinkBlock(LINK_SLOT linkSlot, CBasicBlock* otherBlock)
 {
-#if !defined(AOT_ENABLED) && !defined(__EMSCRIPTEN__)
+#if !defined(AOT_ENABLED) && !defined(BLOCK_LINKING_DISABLED)
 	assert(!IsEmpty());
 	assert(!otherBlock->IsEmpty());
 	assert(linkSlot < LINK_SLOT_MAX);
@@ -415,12 +486,12 @@ void CBasicBlock::LinkBlock(LINK_SLOT linkSlot, CBasicBlock* otherBlock)
 	m_function.BeginModify();
 	*reinterpret_cast<uintptr_t*>(code + m_linkBlockTrampolineOffset[linkSlot]) = patchValue;
 	m_function.EndModify();
-#endif //!AOT_ENABLED && !__EMSCRIPTEN__
+#endif //!AOT_ENABLED && !BLOCK_LINKING_DISABLED
 }
 
 void CBasicBlock::UnlinkBlock(LINK_SLOT linkSlot)
 {
-#if !defined(AOT_ENABLED) && !defined(__EMSCRIPTEN__)
+#if !defined(AOT_ENABLED) && !defined(BLOCK_LINKING_DISABLED)
 	assert(!IsEmpty());
 	assert(linkSlot < LINK_SLOT_MAX);
 	assert(m_linkBlockTrampolineOffset[linkSlot] != INVALID_LINK_SLOT);
@@ -433,7 +504,7 @@ void CBasicBlock::UnlinkBlock(LINK_SLOT linkSlot)
 	m_function.BeginModify();
 	*reinterpret_cast<uintptr_t*>(code + m_linkBlockTrampolineOffset[linkSlot]) = patchValue;
 	m_function.EndModify();
-#endif //!AOT_ENABLED && !__EMSCRIPTEN__
+#endif //!AOT_ENABLED && !BLOCK_LINKING_DISABLED
 }
 
 void CBasicBlock::HandleExternalFunctionReference(uintptr_t symbol, uint32 offset, Jitter::CCodeGen::SYMBOL_REF_TYPE refType)
@@ -454,6 +525,10 @@ void CBasicBlock::HandleExternalFunctionReference(uintptr_t symbol, uint32 offse
 
 void CBasicBlock::CopyFunctionFrom(const std::shared_ptr<CBasicBlock>& other)
 {
+#ifdef AOT_LIBRARY_ENABLED
+	m_aotFunction = other->m_aotFunction;
+	if(m_aotFunction) return;
+#endif
 #ifndef AOT_USE_CACHE
 	m_function = other->m_function.CreateInstance();
 	std::copy(std::begin(other->m_linkBlockTrampolineOffset), std::end(other->m_linkBlockTrampolineOffset), m_linkBlockTrampolineOffset);

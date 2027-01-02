@@ -184,7 +184,7 @@ protected:
 
 	void SetupBlockLinks(uint32 startAddress, uint32 endAddress, uint32 branchAddress)
 	{
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) || defined(CODEGEN_USE_INTERPRETER) || defined(AOT_LIBRARY_ENABLED)
 		//Blocks can't be linked together on this platform, don't waste time keeping track of links
 		return;
 #endif

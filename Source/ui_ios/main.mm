@@ -17,7 +17,9 @@ int main(int argc, char* argv[])
 	//UIApplicationMain is early enough.
 	setenv("MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS", "0", 1);
 
+#ifndef CODEGEN_USE_INTERPRETER
 	StartSimulateDebugger();
+#endif
 	@autoreleasepool
 	{
 		return UIApplicationMain(argc, argv, nil, NSStringFromClass([AppDelegate class]));

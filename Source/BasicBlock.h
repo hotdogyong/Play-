@@ -2,6 +2,7 @@
 
 #include "MIPS.h"
 #include "MemoryFunction.h"
+#include "AotLibrary.h"
 #ifdef AOT_BUILD_CACHE
 #include "StdStream.h"
 #include <mutex>
@@ -78,6 +79,9 @@ public:
 
 	void AddBlockCompileHints(uint32);
 
+	//Describes everything that has an influence on the code that is generated for this block
+	Aot::BLOCK_INFO GetAotBlockInfo() const;
+
 	uint32 GetBeginAddress() const;
 	uint32 GetEndAddress() const;
 	bool IsCompiled() const;
@@ -107,6 +111,15 @@ protected:
 
 	uint32 m_blockCompileHints = 0;
 
+	//What influences generated code besides the instructions of the block, must fit in the unused lower bits of the category
+	enum COMPILE_VARIANT : uint32
+	{
+		COMPILE_VARIANT_LOOPS_ON_ITSELF = (1 << 5),
+	};
+	virtual uint32 GetCompileVariant() const;
+	virtual std::vector<uint32> GetReferencedAddresses() const;
+	bool LoopsOnItself() const;
+
 	virtual void CompileProlog(CMipsJitter*);
 	virtual void CompileEpilog(CMipsJitter*, bool);
 
@@ -128,6 +141,9 @@ private:
 	CMemoryFunction m_function;
 #else
 	void (*m_function)(void*);
+#endif
+#ifdef AOT_LIBRARY_ENABLED
+	Aot::BlockFunction m_aotFunction = nullptr;
 #endif
 	uint32 m_recycleCount = 0;
 	BlockOutLinkPointer m_outLinks[LINK_SLOT_MAX];

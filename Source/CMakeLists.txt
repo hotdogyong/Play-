@@ -27,6 +27,11 @@ if(USE_AOT_CACHE)
 	list(APPEND DEFINITIONS_LIST AOT_USE_CACHE=1)
 endif()
 
+option(USE_AOT_LIBRARY "Use blocks translated ahead of time from a shared library" OFF)
+if(USE_AOT_LIBRARY)
+	list(APPEND DEFINITIONS_LIST AOT_LIBRARY_ENABLED=1)
+endif()
+
 if(BUILD_AOT_CACHE)
 	list(APPEND DEFINITIONS_LIST AOT_BUILD_CACHE=1)
 endif()
@@ -142,6 +147,8 @@ if(NOT (TARGET_PLATFORM_ANDROID OR TARGET_PLATFORM_IOS))
 endif()
 
 set(COMMON_SRC_FILES
+	AotLibrary.cpp
+	AotLibrary.h
 	BasicBlock.cpp
 	BasicBlock.h
 	BiosDebugInfoProvider.h

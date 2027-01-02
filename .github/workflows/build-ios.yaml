@@ -7,9 +7,6 @@ jobs:
     # need to use the scene-based life cycle, which isn't the case here.
     runs-on: macos-26
     steps:
-    - name: Install dpkg
-      run: |
-        brew install dpkg
     - name: Install Vulkan SDK
       run: |
         cd $RUNNER_WORKSPACE
@@ -28,6 +25,8 @@ jobs:
       with:
         submodules: recursive
         fetch-depth: 0
+    - name: Patch CodeGen
+      run: git -C deps/CodeGen apply --verbose "$PWD/patches/CodeGen.patch"
     - name: Force Fetch Git Tags
       run: git fetch --tags --force
     - name: Restore patched MoltenVK
@@ -71,7 +70,7 @@ jobs:
       run: |
         mkdir build
         cd build
-        cmake .. -G"Xcode" -DCMAKE_TOOLCHAIN_FILE=../deps/Dependencies/cmake-ios/ios.cmake -DTARGET_IOS=ON -DCMAKE_PREFIX_PATH=$VULKAN_SDK -DBUILD_PSFPLAYER=ON -DBUILD_LIBRETRO_CORE=yes 2>&1 | tee cmake-configure.log
+        cmake .. -G"Xcode" -DCMAKE_TOOLCHAIN_FILE=../deps/Dependencies/cmake-ios/ios.cmake -DTARGET_IOS=ON -DCMAKE_PREFIX_PATH=$VULKAN_SDK -DCODEGEN_USE_INTERPRETER=ON -DUSE_AOT_LIBRARY=ON -DBUILD_PSFPLAYER=OFF -DBUILD_LIBRETRO_CORE=no 2>&1 | tee cmake-configure.log
         # find_package(Vulkan) failing only prints a message and silently drops the
         # Vulkan renderer, which would ship an OpenGL-only build. Catch that here.
         if grep -q "Building without Vulkan support" cmake-configure.log; then
@@ -82,7 +81,7 @@ jobs:
       run: |
         cd build
         cmake --build . --config Release
-        codesign -s "-" --entitlements ../Source/ui_ios/Play.entitlements --generate-entitlement-der Source/ui_ios/Release-iphoneos/Play.app
+        codesign -s "-" --entitlements ../Source/ui_ios/PlayNoJit.entitlements --generate-entitlement-der Source/ui_ios/Release-iphoneos/Play.app
     - name: Check App Bundle
       run: |
         APP=build/Source/ui_ios/Release-iphoneos/Play.app
@@ -94,11 +93,6 @@ jobs:
       run: |
         cd installer_ios
         ./build_ipa.sh
-    - name: Generate Cydia Package
-      continue-on-error: true
-      run: |
-        cd installer_ios
-        ./build_cydia.sh
     - name: Upload a Build Artifact ipa
       uses: actions/upload-artifact@v7
       with:
@@ -106,20 +100,3 @@ jobs:
         if-no-files-found: error
         path: |
           installer_ios/Play.ipa
-    - name: Upload a Build Artifact libretro
-      uses: actions/upload-artifact@v7
-      with:
-        name: Play_iOS_libretro
-        path: build/Source/ui_libretro/Release-iphoneos/play_libretro_ios.dylib
-    - name: Upload to S3
-      if: ${{ env.AWS_ACCESS_KEY_ID != null}}
-      run: |
-        aws s3 cp installer_ios/Play.ipa s3://playbuilds/$SHORT_HASH/Play.ipa --acl public-read
-        aws s3 cp installer_ios/Play.deb s3://playbuilds/$SHORT_HASH/Play.deb --acl public-read
-        aws s3 cp installer_ios/Packages.bz2 s3://playbuilds/$SHORT_HASH/Packages.bz2 --acl public-read
-        aws s3 cp build/Source/ui_libretro/Release-iphoneos/play_libretro_ios.dylib s3://playbuilds/$SHORT_HASH/play_libretro_ios.dylib --acl public-read
-      env:
-        SHORT_HASH: ${{ steps.short_hash.outputs.VALUE }}
-        AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-        AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-        AWS_DEFAULT_REGION: 'us-east-2'

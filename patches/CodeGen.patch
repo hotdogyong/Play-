@@ -1,8 +1,60 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 836114a..813fd6c 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -3,6 +3,8 @@ project(CodeGen)
+ 
+ set(CODEGEN_LIBS)
+ 
++option(CODEGEN_USE_INTERPRETER "Execute generated operations with C++ functions instead of generating native code" OFF)
++
+ set(CMAKE_MODULE_PATH
+ 	${CMAKE_CURRENT_SOURCE_DIR}/../Dependencies/cmake-modules
+ 	${CMAKE_MODULE_PATH}
+@@ -63,6 +65,7 @@ add_library(CodeGen
+ 	src/Jitter_CodeGen_x86_Md_Sse.cpp
+ 	src/Jitter_CodeGen_x86_Mul.h
+ 	src/Jitter_CodeGen_x86_Shift.h
++	src/Jitter_CodeGen_Interpreter.cpp
+ 	src/Jitter_CodeGen_Wasm.cpp
+ 	src/Jitter_CodeGen_Wasm_64.cpp
+ 	src/Jitter_CodeGen_Wasm_Fpu.cpp
+@@ -93,6 +96,7 @@ add_library(CodeGen
+ 	include/CoffObjectFile.h
+ 	include/Jitter_CodeGen_AArch32.h
+ 	include/Jitter_CodeGen_AArch64.h
++	include/Jitter_CodeGen_Interpreter.h
+ 	include/Jitter_CodeGen_Wasm.h
+ 	include/Jitter_CodeGen_x86_32.h
+ 	include/Jitter_CodeGen_x86_64.h
+@@ -118,6 +122,14 @@ add_library(CodeGen
+ 
+ target_link_libraries(CodeGen PUBLIC Framework ${CODEGEN_LIBS})
+ target_include_directories(CodeGen PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
++
++if(CODEGEN_USE_INTERPRETER)
++	target_compile_definitions(CodeGen PUBLIC CODEGEN_USE_INTERPRETER)
++endif()
++if(NOT MSVC)
++	set_source_files_properties(src/Jitter_CodeGen_Interpreter.cpp PROPERTIES COMPILE_OPTIONS "-fno-math-errno;-ffp-contract=off")
++endif()
++
+ enable_testing()
+ 
+ set(CodeGenTest_SRC
 diff --git a/include/Jitter_CodeGen.h b/include/Jitter_CodeGen.h
-index 79e5ab9..bea5f57 100644
+index 79e5ab9..c48829a 100644
 --- a/include/Jitter_CodeGen.h
 +++ b/include/Jitter_CodeGen.h
-@@ -29,6 +29,11 @@ namespace Jitter
+@@ -17,6 +17,7 @@ namespace Jitter
+ 			NATIVE_POINTER,
+ 			ARMV7_LOAD_HALF,
+ 			ARMV8_PCRELATIVE,
++			X86_PCRELATIVE,
+ 		};
+ 
+ 		typedef std::function<void(uintptr_t, uint32, SYMBOL_REF_TYPE)> ExternalSymbolReferencedHandler;
+@@ -29,6 +30,11 @@ namespace Jitter
  		virtual void GenerateCode(const StatementList&, unsigned int) = 0;
  		virtual unsigned int GetAvailableRegisterCount() const = 0;
  		virtual unsigned int GetAvailableMdRegisterCount() const = 0;
@@ -14,6 +66,46 @@ index 79e5ab9..bea5f57 100644
  		virtual bool Has128BitsCallOperands() const = 0;
  		virtual bool CanHold128BitsReturnValueInRegisters() const = 0;
  		virtual bool SupportsExternalJumps() const = 0;
+diff --git a/include/Jitter_CodeGen_Interpreter.h b/include/Jitter_CodeGen_Interpreter.h
+new file mode 100644
+index 0000000..22a142a
+--- /dev/null
++++ b/include/Jitter_CodeGen_Interpreter.h
+@@ -0,0 +1,34 @@
++#pragma once
++
++#include <map>
++#include <vector>
++#include "Jitter_CodeGen.h"
++
++//Generates a list of operations executed by a set of C++ functions instead of native code.
++//Meant to be used where making memory executable isn't allowed. Slower than native code, but supports everything.
++
++namespace Jitter
++{
++	class CCodeGen_Interpreter : public CCodeGen
++	{
++	public:
++		virtual ~CCodeGen_Interpreter() = default;
++
++		void SetStream(Framework::CStream*) override;
++
++		void GenerateCode(const StatementList&, unsigned int) override;
++		unsigned int GetAvailableRegisterCount() const override;
++		unsigned int GetAvailableMdRegisterCount() const override;
++		bool Has128BitsCallOperands() const override;
++		bool CanHold128BitsReturnValueInRegisters() const override;
++		bool SupportsExternalJumps() const override;
++		bool SupportsCmpSelect() const override;
++		void RegisterExternalSymbols(CObjectFile*) const override;
++		uint32 GetPointerSize() const override;
++
++		static void Execute(const void* code, void* context);
++
++	private:
++		Framework::CStream* m_stream = nullptr;
++	};
++}
 diff --git a/include/Jitter_CodeGen_Wasm.h b/include/Jitter_CodeGen_Wasm.h
 index e2f1fbe..e55562d 100644
 --- a/include/Jitter_CodeGen_Wasm.h
@@ -85,6 +177,30 @@ index e2f1fbe..e55562d 100644
  		ParamStack m_params;
  	};
  }
+diff --git a/include/Jitter_CodeGen_x86.h b/include/Jitter_CodeGen_x86.h
+index af63df6..b7ba2f3 100644
+--- a/include/Jitter_CodeGen_x86.h
++++ b/include/Jitter_CodeGen_x86.h
+@@ -910,6 +910,7 @@ namespace Jitter
+ 		CX86Assembler::XMMREGISTER* m_mdRegisters = nullptr;
+ 		LabelMapType m_labels;
+ 		SymbolReferenceLabelArray m_symbolReferenceLabels;
++		SYMBOL_REF_TYPE m_symbolReferenceType = SYMBOL_REF_TYPE::NATIVE_POINTER;
+ 		uint32 m_stackLevel = 0;
+ 		uint32 m_registerUsage = 0;
+ 
+diff --git a/include/Jitter_CodeGen_x86_64.h b/include/Jitter_CodeGen_x86_64.h
+index ef554ce..8b5bd61 100644
+--- a/include/Jitter_CodeGen_x86_64.h
++++ b/include/Jitter_CodeGen_x86_64.h
+@@ -18,6 +18,7 @@ namespace Jitter
+ 		virtual ~CCodeGen_x86_64() = default;
+ 
+ 		void SetPlatformAbi(PLATFORM_ABI);
++		void SetGenerateRelocatableCalls(bool);
+ 
+ 		unsigned int GetAvailableRegisterCount() const override;
+ 		unsigned int GetAvailableMdRegisterCount() const override;
 diff --git a/include/WasmDefs.h b/include/WasmDefs.h
 index 0036a51..5a42006 100644
 --- a/include/WasmDefs.h
@@ -114,6 +230,1431 @@ index 0036a51..5a42006 100644
  		INST_I8x16_EQ = 0x23,
  		INST_I8x16_GT_S = 0x27,
  		INST_I16x8_EQ = 0x2D,
+diff --git a/include/X86Assembler.h b/include/X86Assembler.h
+index f0d85ba..7bc46c0 100644
+--- a/include/X86Assembler.h
++++ b/include/X86Assembler.h
+@@ -151,6 +151,8 @@ public:
+ 	void AndIq(const CAddress&, uint64);
+ 	void BsrEd(REGISTER, const CAddress&);
+ 	void CallEd(const CAddress&);
++	void CallId(uint32);
++	void JmpId(uint32);
+ 	void CmoveEd(REGISTER, const CAddress&);
+ 	void CmovneEd(REGISTER, const CAddress&);
+ 	void CmovleEd(REGISTER, const CAddress&);
+diff --git a/src/Jitter_CodeGenFactory.cpp b/src/Jitter_CodeGenFactory.cpp
+index 4c6d781..09b15fb 100644
+--- a/src/Jitter_CodeGenFactory.cpp
++++ b/src/Jitter_CodeGenFactory.cpp
+@@ -2,7 +2,11 @@
+ 
+ // clang-format off
+ 
+-#ifdef _WIN32
++#if defined(CODEGEN_USE_INTERPRETER)
++
++	#include "Jitter_CodeGen_Interpreter.h"
++
++#elif defined(_WIN32)
+ 
+ 	#ifdef _M_X64
+ 		#include "Jitter_CodeGen_x86_64.h"
+@@ -47,7 +51,11 @@
+ 
+ Jitter::CCodeGen* Jitter::CreateCodeGen()
+ {
+-#ifdef _WIN32
++#if defined(CODEGEN_USE_INTERPRETER)
++
++	return new Jitter::CCodeGen_Interpreter();
++
++#elif defined(_WIN32)
+ 	
+ 	#ifdef _M_X64
+ 		auto codeGen = new Jitter::CCodeGen_x86_64();
+diff --git a/src/Jitter_CodeGen_Interpreter.cpp b/src/Jitter_CodeGen_Interpreter.cpp
+new file mode 100644
+index 0000000..aeb1799
+--- /dev/null
++++ b/src/Jitter_CodeGen_Interpreter.cpp
+@@ -0,0 +1,1376 @@
++#include "Jitter_CodeGen_Interpreter.h"
++
++#if defined(__clang__) || defined(__GNUC__)
++
++#include <alloca.h>
++#include <cfenv>
++#include <cmath>
++#include <cstring>
++#include <limits>
++#include <stdexcept>
++#include "Jitter.h"
++
++#if defined(__aarch64__)
++#include <arm_neon.h>
++#endif
++
++#if defined(__clang__) && defined(__has_cpp_attribute)
++#if __has_cpp_attribute(clang::musttail)
++#define INTERPRETER_TAILCALL [[clang::musttail]]
++#endif
++#endif
++
++using namespace Jitter;
++
++namespace
++{
++	enum
++	{
++		MAX_CALL_PARAMS = 6,
++	};
++
++	enum OPERAND_BASE : uint32
++	{
++		OPERAND_BASE_CONTEXT,
++		OPERAND_BASE_STACK,
++		OPERAND_BASE_CODE,
++		OPERAND_BASE_MAX,
++	};
++
++	//Base of the memory area in the upper 2 bits and offset inside of that area in the rest
++	typedef uint32 OPERAND;
++	constexpr uint32 OPERAND_BASE_SHIFT = 30;
++	constexpr uint32 OPERAND_OFFSET_MASK = (1 << OPERAND_BASE_SHIFT) - 1;
++
++	struct STATE
++	{
++		uint8* bases[OPERAND_BASE_MAX];
++		uint64 params[MAX_CALL_PARAMS];
++		uint32 paramCount;
++		uint64 returnValue[2];
++	};
++
++	struct INSTRUCTION;
++	typedef void (*HANDLER)(STATE&, const INSTRUCTION*);
++
++	struct INSTRUCTION
++	{
++		HANDLER handler;
++		OPERAND dst;
++		OPERAND src1;
++		OPERAND src2;
++		OPERAND src3;
++		//Function address, index of the instruction to jump to, scale or mask
++		uint64 extra;
++	};
++	static_assert(sizeof(INSTRUCTION) == 0x20);
++
++	struct HEADER
++	{
++		uint32 stackSize;
++		uint32 reserved[7];
++	};
++	static_assert(sizeof(HEADER) == sizeof(INSTRUCTION));
++
++#ifdef INTERPRETER_TAILCALL
++#define CONTINUE_AT(nextInstruction)                                          \
++	do                                                                        \
++	{                                                                         \
++		const INSTRUCTION* next = (nextInstruction);                          \
++		INTERPRETER_TAILCALL return next->handler(state, next);               \
++	} while(0)
++#else
++	//Without guaranteed tail calls, a loop goes through instructions
++	thread_local const INSTRUCTION* g_nextInstruction = nullptr;
++#define CONTINUE_AT(nextInstruction)           \
++	do                                         \
++	{                                          \
++		g_nextInstruction = (nextInstruction); \
++		return;                                \
++	} while(0)
++#endif
++#define CONTINUE() CONTINUE_AT(instruction + 1)
++
++	inline uint8* GetAddress(const STATE& state, OPERAND operand)
++	{
++		return state.bases[operand >> OPERAND_BASE_SHIFT] + (operand & OPERAND_OFFSET_MASK);
++	}
++
++	template <typename Type>
++	inline Type ReadMemory(const void* address)
++	{
++		Type result;
++		memcpy(&result, address, sizeof(Type));
++		return result;
++	}
++
++	template <typename Type>
++	inline void WriteMemory(void* address, const Type& value)
++	{
++		memcpy(address, &value, sizeof(Type));
++	}
++
++	template <typename Type>
++	inline Type Read(const STATE& state, OPERAND operand)
++	{
++		return ReadMemory<Type>(GetAddress(state, operand));
++	}
++
++	template <typename Type>
++	inline void Write(const STATE& state, OPERAND operand, const Type& value)
++	{
++		WriteMemory<Type>(GetAddress(state, operand), value);
++	}
++
++	template <typename Type>
++	struct VECTOR
++	{
++		static constexpr size_t COUNT = 16 / sizeof(Type);
++		Type e[COUNT];
++	};
++	static_assert(sizeof(VECTOR<uint8>) == 16);
++
++	typedef VECTOR<uint32> VECTOR_U32;
++
++	void ExecuteEnd(STATE&, const INSTRUCTION*)
++	{
++#ifndef INTERPRETER_TAILCALL
++		g_nextInstruction = nullptr;
++#endif
++	}
++
++	void ExecuteBreak(STATE& state, const INSTRUCTION* instruction)
++	{
++		__builtin_trap();
++	}
++
++	template <typename Type>
++	void ExecuteMov(STATE& state, const INSTRUCTION* instruction)
++	{
++		Write<Type>(state, instruction->dst, Read<Type>(state, instruction->src1));
++		CONTINUE();
++	}
++
++	template <typename DstType, typename SrcType, typename Op>
++	void ExecuteUnary(STATE& state, const INSTRUCTION* instruction)
++	{
++		auto src1 = Read<SrcType>(state, instruction->src1);
++		Write<DstType>(state, instruction->dst, Op::Do(src1));
++		CONTINUE();
++	}
++
++	template <typename DstType, typename Src1Type, typename Src2Type, typename Op>
++	void ExecuteBinary(STATE& state, const INSTRUCTION* instruction)
++	{
++		auto src1 = Read<Src1Type>(state, instruction->src1);
++		auto src2 = Read<Src2Type>(state, instruction->src2);
++		Write<DstType>(state, instruction->dst, Op::Do(src1, src2));
++		CONTINUE();
++	}
++
++	template <typename Type, typename Op>
++	void ExecuteMdUnary(STATE& state, const INSTRUCTION* instruction)
++	{
++		auto src1 = Read<VECTOR<Type>>(state, instruction->src1);
++		VECTOR<Type> result;
++		for(size_t i = 0; i < VECTOR<Type>::COUNT; i++)
++		{
++			result.e[i] = Op::Do(src1.e[i]);
++		}
++		Write(state, instruction->dst, result);
++		CONTINUE();
++	}
++
++	template <typename DstType, typename SrcType, typename Op>
++	void ExecuteMdConvert(STATE& state, const INSTRUCTION* instruction)
++	{
++		auto src1 = Read<VECTOR<SrcType>>(state, instruction->src1);
++		VECTOR<DstType> result;
++		for(size_t i = 0; i < VECTOR<DstType>::COUNT; i++)
++		{
++			result.e[i] = Op::Do(src1.e[i]);
++		}
++		Write(state, instruction->dst, result);
++		CONTINUE();
++	}
++
++	template <typename Type, typename Op>
++	void ExecuteMdBinary(STATE& state, const INSTRUCTION* instruction)
++	{
++		auto src1 = Read<VECTOR<Type>>(state, instruction->src1);
++		auto src2 = Read<VECTOR<Type>>(state, instruction->src2);
++		VECTOR<Type> result;
++		for(size_t i = 0; i < VECTOR<Type>::COUNT; i++)
++		{
++			result.e[i] = Op::Do(src1.e[i], src2.e[i]);
++		}
++		Write(state, instruction->dst, result);
++		CONTINUE();
++	}
++
++	template <typename SrcType, typename Op>
++	void ExecuteMdCompare(STATE& state, const INSTRUCTION* instruction)
++	{
++		typedef std::conditional_t<sizeof(SrcType) == 1, uint8, std::conditional_t<sizeof(SrcType) == 2, uint16, uint32>> ResultType;
++		auto src1 = Read<VECTOR<SrcType>>(state, instruction->src1);
++		auto src2 = Read<VECTOR<SrcType>>(state, instruction->src2);
++		VECTOR<ResultType> result;
++		for(size_t i = 0; i < VECTOR<SrcType>::COUNT; i++)
++		{
++			result.e[i] = Op::Do(src1.e[i], src2.e[i]) ? static_cast<ResultType>(~0U) : 0;
++		}
++		Write(state, instruction->dst, result);
++		CONTINUE();
++	}
++
++	template <typename Type, typename Op>
++	void ExecuteMdShift(STATE& state, const INSTRUCTION* instruction)
++	{
++		auto src1 = Read<VECTOR<Type>>(state, instruction->src1);
++		auto amount = static_cast<uint32>(instruction->extra) & ((sizeof(Type) * 8) - 1);
++		VECTOR<Type> result;
++		for(size_t i = 0; i < VECTOR<Type>::COUNT; i++)
++		{
++			result.e[i] = Op::Do(src1.e[i], amount);
++		}
++		Write(state, instruction->dst, result);
++		CONTINUE();
++	}
++
++	// clang-format off
++
++	//Integer operations. Narrow types are promoted to int, conversion to the smaller type keeps the lower bits.
++	struct OPI_ADD { template <typename Type> static Type Do(Type a, Type b) { return static_cast<Type>(a + b); } };
++	struct OPI_SUB { template <typename Type> static Type Do(Type a, Type b) { return static_cast<Type>(a - b); } };
++	struct OPI_AND { template <typename Type> static Type Do(Type a, Type b) { return static_cast<Type>(a & b); } };
++	struct OPI_OR { template <typename Type> static Type Do(Type a, Type b) { return static_cast<Type>(a | b); } };
++	struct OPI_XOR { template <typename Type> static Type Do(Type a, Type b) { return static_cast<Type>(a ^ b); } };
++	struct OPI_NOT { template <typename Type> static Type Do(Type a) { return static_cast<Type>(~a); } };
++	struct OPI_MIN { template <typename Type> static Type Do(Type a, Type b) { return (a < b) ? a : b; } };
++	struct OPI_MAX { template <typename Type> static Type Do(Type a, Type b) { return (a > b) ? a : b; } };
++	struct OPI_EQ { template <typename Type> static bool Do(Type a, Type b) { return a == b; } };
++	struct OPI_GT { template <typename Type> static bool Do(Type a, Type b) { return a > b; } };
++	struct OPI_LT { template <typename Type> static bool Do(Type a, Type b) { return a < b; } };
++
++	struct OPI_SHL { template <typename Type> static Type Do(Type a, uint32 amount) { return static_cast<Type>(a << (amount & ((sizeof(Type) * 8) - 1))); } };
++	struct OPI_SHR { template <typename Type> static Type Do(Type a, uint32 amount) { return static_cast<Type>(a >> (amount & ((sizeof(Type) * 8) - 1))); } };
++
++	// clang-format on
++
++	struct OPI_ADDSAT
++	{
++		template <typename Type>
++		static Type Do(Type a, Type b)
++		{
++			int64 result = static_cast<int64>(a) + static_cast<int64>(b);
++			result = std::max<int64>(result, std::numeric_limits<Type>::min());
++			result = std::min<int64>(result, std::numeric_limits<Type>::max());
++			return static_cast<Type>(result);
++		}
++	};
++
++	struct OPI_SUBSAT
++	{
++		template <typename Type>
++		static Type Do(Type a, Type b)
++		{
++			int64 result = static_cast<int64>(a) - static_cast<int64>(b);
++			result = std::max<int64>(result, std::numeric_limits<Type>::min());
++			result = std::min<int64>(result, std::numeric_limits<Type>::max());
++			return static_cast<Type>(result);
++		}
++	};
++
++	struct OPI_LZC
++	{
++		static uint32 Do(uint32 value)
++		{
++			if(static_cast<int32>(value) < 0) value = ~value;
++			if(value == 0) return 0x1F;
++			return __builtin_clz(value) - 1;
++		}
++	};
++
++	struct OPI_MUL
++	{
++		static uint64 Do(uint32 a, uint32 b)
++		{
++			return static_cast<uint64>(a) * static_cast<uint64>(b);
++		}
++	};
++
++	struct OPI_MULS
++	{
++		static uint64 Do(int32 a, int32 b)
++		{
++			return static_cast<uint64>(static_cast<int64>(a) * static_cast<int64>(b));
++		}
++	};
++
++	struct OPI_DIV
++	{
++		static uint64 Do(uint32 a, uint32 b)
++		{
++			uint32 quotient = (b != 0) ? (a / b) : 0;
++			uint32 remainder = a - (quotient * b);
++			return static_cast<uint64>(quotient) | (static_cast<uint64>(remainder) << 32);
++		}
++	};
++
++	struct OPI_DIVS
++	{
++		static uint64 Do(int32 a, int32 b)
++		{
++			uint32 quotient = (b != 0) ? static_cast<uint32>(static_cast<int64>(a) / static_cast<int64>(b)) : 0;
++			uint32 remainder = static_cast<uint32>(a) - (quotient * static_cast<uint32>(b));
++			return static_cast<uint64>(quotient) | (static_cast<uint64>(remainder) << 32);
++		}
++	};
++
++	struct OPI_MERGETO64
++	{
++		static uint64 Do(uint32 a, uint32 b)
++		{
++			return static_cast<uint64>(a) | (static_cast<uint64>(b) << 32);
++		}
++	};
++
++	struct OPI_EXTLOW64
++	{
++		static uint32 Do(uint64 a)
++		{
++			return static_cast<uint32>(a);
++		}
++	};
++
++	struct OPI_EXTHIGH64
++	{
++		static uint32 Do(uint64 a)
++		{
++			return static_cast<uint32>(a >> 32);
++		}
++	};
++
++	struct OPI_ISNULL
++	{
++		static uint32 Do(uint64 a)
++		{
++			return (a == 0) ? 1 : 0;
++		}
++	};
++
++	struct OPI_CLAMP
++	{
++		static uint32 Do(uint32 value)
++		{
++			value = static_cast<uint32>(std::min<int32>(static_cast<int32>(value), 0x7F7FFFFF));
++			return std::min<uint32>(value, 0xFF7FFFFF);
++		}
++	};
++
++	//Floating point operations
++
++	// clang-format off
++	struct OPF_ADD { static float Do(float a, float b) { return a + b; } };
++	struct OPF_SUB { static float Do(float a, float b) { return a - b; } };
++	struct OPF_MUL { static float Do(float a, float b) { return a * b; } };
++	struct OPF_DIV { static float Do(float a, float b) { return a / b; } };
++	struct OPF_SQRT { static float Do(float a) { return sqrtf(a); } };
++	struct OPF_RSQRT { static float Do(float a) { return 1.0f / sqrtf(a); } };
++	struct OPF_RCPL { static float Do(float a) { return 1.0f / a; } };
++	struct OPF_ABS { static uint32 Do(uint32 a) { return a & 0x7FFFFFFF; } };
++	struct OPF_NEG { static uint32 Do(uint32 a) { return a ^ 0x80000000; } };
++	struct OPF_TOSINGLE { static float Do(int32 a) { return static_cast<float>(a); } };
++	// clang-format on
++
++	struct OPF_MIN
++	{
++		static float Do(float a, float b)
++		{
++#if defined(__aarch64__)
++			return vget_lane_f32(vmin_f32(vdup_n_f32(a), vdup_n_f32(b)), 0);
++#else
++			return (a < b) ? a : b;
++#endif
++		}
++	};
++
++	struct OPF_MAX
++	{
++		static float Do(float a, float b)
++		{
++#if defined(__aarch64__)
++			return vget_lane_f32(vmax_f32(vdup_n_f32(a), vdup_n_f32(b)), 0);
++#else
++			return (a > b) ? a : b;
++#endif
++		}
++	};
++
++	struct OPF_TOINT32
++	{
++		static int32 Do(float value)
++		{
++#if defined(__aarch64__)
++			return vcvts_s32_f32(value);
++#else
++			if(std::isnan(value)) return 0;
++			if(value >= 2147483648.0f) return std::numeric_limits<int32>::max();
++			if(value < -2147483648.0f) return std::numeric_limits<int32>::min();
++			return static_cast<int32>(value);
++#endif
++		}
++	};
++
++	//Conditions
++
++	template <CONDITION condition, typename UnsignedType>
++	inline bool CompareValues(UnsignedType a, UnsignedType b)
++	{
++		typedef std::make_signed_t<UnsignedType> SignedType;
++		switch(condition)
++		{
++		case CONDITION_EQ:
++			return a == b;
++		case CONDITION_NE:
++			return a != b;
++		case CONDITION_BL:
++			return a < b;
++		case CONDITION_BE:
++			return a <= b;
++		case CONDITION_AB:
++			return a > b;
++		case CONDITION_AE:
++			return a >= b;
++		case CONDITION_LT:
++			return static_cast<SignedType>(a) < static_cast<SignedType>(b);
++		case CONDITION_LE:
++			return static_cast<SignedType>(a) <= static_cast<SignedType>(b);
++		case CONDITION_GT:
++			return static_cast<SignedType>(a) > static_cast<SignedType>(b);
++		case CONDITION_GE:
++			return static_cast<SignedType>(a) >= static_cast<SignedType>(b);
++		default:
++			return false;
++		}
++	}
++
++	//Same results as the AArch64 code generator when one of the values is not a number
++	template <CONDITION condition>
++	inline bool CompareFloats(float a, float b)
++	{
++		switch(condition)
++		{
++		case CONDITION_EQ:
++			return a == b;
++		case CONDITION_NE:
++			return !(a == b);
++		case CONDITION_BL:
++			return a < b;
++		case CONDITION_BE:
++			return a <= b;
++		case CONDITION_AB:
++			return !(a <= b);
++		case CONDITION_AE:
++			return !(a < b);
++		case CONDITION_LT:
++			return !(a >= b);
++		case CONDITION_LE:
++			return !(a > b);
++		case CONDITION_GT:
++			return a > b;
++		case CONDITION_GE:
++			return a >= b;
++		default:
++			return false;
++		}
++	}
++
++	template <CONDITION condition>
++	struct CMP32
++	{
++		static void Execute(STATE& state, const INSTRUCTION* instruction)
++		{
++			bool result = CompareValues<condition>(Read<uint32>(state, instruction->src1), Read<uint32>(state, instruction->src2));
++			Write<uint32>(state, instruction->dst, result ? 1 : 0);
++			CONTINUE();
++		}
++	};
++
++	template <CONDITION condition>
++	struct CMP64
++	{
++		static void Execute(STATE& state, const INSTRUCTION* instruction)
++		{
++			bool result = CompareValues<condition>(Read<uint64>(state, instruction->src1), Read<uint64>(state, instruction->src2));
++			Write<uint32>(state, instruction->dst, result ? 1 : 0);
++			CONTINUE();
++		}
++	};
++
++	template <CONDITION condition>
++	struct CMPFP
++	{
++		static void Execute(STATE& state, const INSTRUCTION* instruction)
++		{
++			bool result = CompareFloats<condition>(Read<float>(state, instruction->src1), Read<float>(state, instruction->src2));
++			Write<uint32>(state, instruction->dst, result ? 1 : 0);
++			CONTINUE();
++		}
++	};
++
++	inline const INSTRUCTION* GetJumpTarget(const STATE& state, const INSTRUCTION* instruction)
++	{
++		return reinterpret_cast<const INSTRUCTION*>(state.bases[OPERAND_BASE_CODE]) + instruction->extra;
++	}
++
++	template <CONDITION condition>
++	struct CONDJMP32
++	{
++		static void Execute(STATE& state, const INSTRUCTION* instruction)
++		{
++			bool result = CompareValues<condition>(Read<uint32>(state, instruction->src1), Read<uint32>(state, instruction->src2));
++			CONTINUE_AT(result ? GetJumpTarget(state, instruction) : (instruction + 1));
++		}
++	};
++
++	//Reference compared with null
++	template <CONDITION condition>
++	struct CONDJMPREF
++	{
++		static void Execute(STATE& state, const INSTRUCTION* instruction)
++		{
++			bool result = CompareValues<condition>(Read<uint64>(state, instruction->src1), static_cast<uint64>(0));
++			CONTINUE_AT(result ? GetJumpTarget(state, instruction) : (instruction + 1));
++		}
++	};
++
++	template <template <CONDITION> class Handler>
++	HANDLER GetConditionHandler(CONDITION condition)
++	{
++		// clang-format off
++		switch(condition)
++		{
++		case CONDITION_NEVER: return &Handler<CONDITION_NEVER>::Execute;
++		case CONDITION_EQ: return &Handler<CONDITION_EQ>::Execute;
++		case CONDITION_NE: return &Handler<CONDITION_NE>::Execute;
++		case CONDITION_BL: return &Handler<CONDITION_BL>::Execute;
++		case CONDITION_BE: return &Handler<CONDITION_BE>::Execute;
++		case CONDITION_AB: return &Handler<CONDITION_AB>::Execute;
++		case CONDITION_AE: return &Handler<CONDITION_AE>::Execute;
++		case CONDITION_LT: return &Handler<CONDITION_LT>::Execute;
++		case CONDITION_LE: return &Handler<CONDITION_LE>::Execute;
++		case CONDITION_GT: return &Handler<CONDITION_GT>::Execute;
++		case CONDITION_GE: return &Handler<CONDITION_GE>::Execute;
++		}
++		// clang-format on
++		throw std::runtime_error("Unsupported condition.");
++	}
++
++	//Flow control
++
++	void ExecuteJmp(STATE& state, const INSTRUCTION* instruction)
++	{
++		CONTINUE_AT(GetJumpTarget(state, instruction));
++	}
++
++	void ExecuteSelect(STATE& state, const INSTRUCTION* instruction)
++	{
++		bool condition = Read<uint32>(state, instruction->src1) != 0;
++		Write<uint32>(state, instruction->dst, Read<uint32>(state, condition ? instruction->src2 : instruction->src3));
++		CONTINUE();
++	}
++
++	void ExecuteExternJmp(STATE& state, const INSTRUCTION* instruction)
++	{
++		auto function = reinterpret_cast<void (*)(void*)>(static_cast<uintptr_t>(instruction->extra));
++		function(state.bases[OPERAND_BASE_CONTEXT]);
++#ifndef INTERPRETER_TAILCALL
++		g_nextInstruction = nullptr;
++#endif
++	}
++
++	//Calls
++
++	template <typename Type>
++	void ExecuteParam(STATE& state, const INSTRUCTION* instruction)
++	{
++		state.params[state.paramCount++] = Read<Type>(state, instruction->src1);
++		CONTINUE();
++	}
++
++	//Context and 128-bit values are given to functions as a pointer
++	void ExecuteParamAddress(STATE& state, const INSTRUCTION* instruction)
++	{
++		state.params[state.paramCount++] = reinterpret_cast<uintptr_t>(GetAddress(state, instruction->src1));
++		CONTINUE();
++	}
++
++	void ExecuteCall(STATE& state, const INSTRUCTION* instruction)
++	{
++		//Parameters are all integers or pointers, both supported ABIs (AArch64 and x86-64 System V) use consecutive integer
++		//registers to pass them and will use 2 integer registers to return values that are up to 128-bits wide.
++		//Giving more parameters than what's expected or ignoring the return value has no effect.
++		struct RESULT
++		{
++			uint64 values[2];
++		};
++		typedef RESULT (*FunctionType)(uint64, uint64, uint64, uint64, uint64, uint64);
++		auto function = reinterpret_cast<FunctionType>(static_cast<uintptr_t>(instruction->extra));
++
++		//Parameters are pushed in reverse order
++		uint64 params[MAX_CALL_PARAMS] = {};
++		for(uint32 i = 0; i < state.paramCount; i++)
++		{
++			params[i] = state.params[state.paramCount - i - 1];
++		}
++		state.paramCount = 0;
++
++		auto result = function(params[0], params[1], params[2], params[3], params[4], params[5]);
++		state.returnValue[0] = result.values[0];
++		state.returnValue[1] = result.values[1];
++		CONTINUE();
++	}
++
++	template <typename Type>
++	void ExecuteRetVal(STATE& state, const INSTRUCTION* instruction)
++	{
++		Write<Type>(state, instruction->dst, ReadMemory<Type>(state.returnValue));
++		CONTINUE();
++	}
++
++	//References
++
++	inline uint8* ReadReference(const STATE& state, OPERAND operand)
++	{
++		return reinterpret_cast<uint8*>(static_cast<uintptr_t>(Read<uint64>(state, operand)));
++	}
++
++	inline uint8* ReadIndexedReference(const STATE& state, const INSTRUCTION* instruction)
++	{
++		return ReadReference(state, instruction->src1) + (static_cast<uint64>(Read<uint32>(state, instruction->src2)) * instruction->extra);
++	}
++
++	void ExecuteRelToRef(STATE& state, const INSTRUCTION* instruction)
++	{
++		uint8* address = state.bases[OPERAND_BASE_CONTEXT] + instruction->extra;
++		Write<uint64>(state, instruction->dst, reinterpret_cast<uintptr_t>(address));
++		CONTINUE();
++	}
++
++	void ExecuteAddRef(STATE& state, const INSTRUCTION* instruction)
++	{
++		uint64 address = Read<uint64>(state, instruction->src1) + static_cast<uint64>(Read<uint32>(state, instruction->src2));
++		Write<uint64>(state, instruction->dst, address);
++		CONTINUE();
++	}
++
++	template <typename DstType, typename MemoryType>
++	void ExecuteLoad(STATE& state, const INSTRUCTION* instruction)
++	{
++		Write<DstType>(state, instruction->dst, ReadMemory<MemoryType>(ReadReference(state, instruction->src1)));
++		CONTINUE();
++	}
++
++	template <typename DstType, typename MemoryType>
++	void ExecuteLoadIdx(STATE& state, const INSTRUCTION* instruction)
++	{
++		Write<DstType>(state, instruction->dst, ReadMemory<MemoryType>(ReadIndexedReference(state, instruction)));
++		CONTINUE();
++	}
++
++	template <typename SrcType, typename MemoryType>
++	void ExecuteStore(STATE& state, const INSTRUCTION* instruction)
++	{
++		auto value = Read<SrcType>(state, instruction->src2);
++		WriteMemory<MemoryType>(ReadReference(state, instruction->src1), static_cast<MemoryType>(value));
++		CONTINUE();
++	}
++
++	template <typename SrcType, typename MemoryType>
++	void ExecuteStoreIdx(STATE& state, const INSTRUCTION* instruction)
++	{
++		auto value = Read<SrcType>(state, instruction->src3);
++		WriteMemory<MemoryType>(ReadIndexedReference(state, instruction), static_cast<MemoryType>(value));
++		CONTINUE();
++	}
++
++	//Other floating point operations
++
++	void ExecuteSetRoundingMode(STATE& state, const INSTRUCTION* instruction)
++	{
++		switch(instruction->extra)
++		{
++		case CJitter::ROUND_NEAREST:
++			fesetround(FE_TONEAREST);
++			break;
++		case CJitter::ROUND_PLUSINFINITY:
++			fesetround(FE_UPWARD);
++			break;
++		case CJitter::ROUND_MINUSINFINITY:
++			fesetround(FE_DOWNWARD);
++			break;
++		case CJitter::ROUND_TRUNCATE:
++			fesetround(FE_TOWARDZERO);
++			break;
++		}
++		CONTINUE();
++	}
++
++	//Other vector operations
++
++	inline VECTOR_U32 Blend(const VECTOR_U32& base, const VECTOR_U32& value, uint32 mask)
++	{
++		VECTOR_U32 result;
++		for(uint32 i = 0; i < 4; i++)
++		{
++			result.e[i] = (mask & (1 << i)) ? value.e[i] : base.e[i];
++		}
++		return result;
++	}
++
++	void ExecuteMdMovMasked(STATE& state, const INSTRUCTION* instruction)
++	{
++		auto src1 = Read<VECTOR_U32>(state, instruction->src1);
++		auto src2 = Read<VECTOR_U32>(state, instruction->src2);
++		Write(state, instruction->dst, Blend(src1, src2, static_cast<uint32>(instruction->extra)));
++		CONTINUE();
++	}
++
++	void ExecuteMdLoadMasked(STATE& state, const INSTRUCTION* instruction)
++	{
++		auto address = ReadReference(state, instruction->src1) + Read<uint32>(state, instruction->src2);
++		auto src3 = Read<VECTOR_U32>(state, instruction->src3);
++		Write(state, instruction->dst, Blend(src3, ReadMemory<VECTOR_U32>(address), static_cast<uint32>(instruction->extra)));
++		CONTINUE();
++	}
++
++	void ExecuteMdStoreMasked(STATE& state, const INSTRUCTION* instruction)
++	{
++		auto address = ReadReference(state, instruction->src1) + Read<uint32>(state, instruction->src2);
++		auto src3 = Read<VECTOR_U32>(state, instruction->src3);
++		WriteMemory(address, Blend(ReadMemory<VECTOR_U32>(address), src3, static_cast<uint32>(instruction->extra)));
++		CONTINUE();
++	}
++
++	void ExecuteMdBitSelect(STATE& state, const INSTRUCTION* instruction)
++	{
++		auto src1 = Read<VECTOR_U32>(state, instruction->src1);
++		auto src2 = Read<VECTOR_U32>(state, instruction->src2);
++		auto src3 = Read<VECTOR_U32>(state, instruction->src3);
++		VECTOR_U32 result;
++		for(uint32 i = 0; i < 4; i++)
++		{
++			result.e[i] = (src1.e[i] & src3.e[i]) | (src2.e[i] & ~src3.e[i]);
++		}
++		Write(state, instruction->dst, result);
++		CONTINUE();
++	}
++
++	//Operand is a single 32-bit value (might be an element of a vector)
++	void ExecuteMdExpandW(STATE& state, const INSTRUCTION* instruction)
++	{
++		auto value = Read<uint32>(state, instruction->src1);
++		Write(state, instruction->dst, VECTOR_U32{{value, value, value, value}});
++		CONTINUE();
++	}
++
++	void ExecuteMergeTo256(STATE& state, const INSTRUCTION* instruction)
++	{
++		auto src1 = Read<VECTOR_U32>(state, instruction->src1);
++		auto src2 = Read<VECTOR_U32>(state, instruction->src2);
++		auto dst = GetAddress(state, instruction->dst);
++		WriteMemory(dst + 0x00, src1);
++		WriteMemory(dst + 0x10, src2);
++		CONTINUE();
++	}
++
++	void ExecuteMdSrl256(STATE& state, const INSTRUCTION* instruction)
++	{
++		uint32 offset = (Read<uint32>(state, instruction->src2) & 0x7F) / 8;
++		Write(state, instruction->dst, ReadMemory<VECTOR_U32>(GetAddress(state, instruction->src1) + offset));
++		CONTINUE();
++	}
++
++	void ExecuteMdMakeClip(STATE& state, const INSTRUCTION* instruction)
++	{
++		auto value = Read<VECTOR<float>>(state, instruction->src1);
++		auto upper = Read<VECTOR<float>>(state, instruction->src2);
++		auto lower = Read<VECTOR<float>>(state, instruction->src3);
++		uint32 result = 0;
++		for(uint32 i = 0; i < 3; i++)
++		{
++			result |= (value.e[i] > upper.e[i]) ? (1 << (i * 2)) : 0;
++			result |= (value.e[i] < lower.e[i]) ? (2 << (i * 2)) : 0;
++		}
++		Write<uint32>(state, instruction->dst, result);
++		CONTINUE();
++	}
++
++	void ExecuteMdMakeSz(STATE& state, const INSTRUCTION* instruction)
++	{
++		auto bits = Read<VECTOR<int32>>(state, instruction->src1);
++		auto values = Read<VECTOR<float>>(state, instruction->src1);
++		uint32 result = 0;
++		for(uint32 i = 0; i < 4; i++)
++		{
++			result |= (bits.e[i] < 0) ? (0x80 >> i) : 0;
++			result |= (values.e[i] == 0) ? (0x08 >> i) : 0;
++		}
++		Write<uint32>(state, instruction->dst, result);
++		CONTINUE();
++	}
++
++	//Elements from the second operand come first
++	template <typename Type, bool upper>
++	void ExecuteMdUnpack(STATE& state, const INSTRUCTION* instruction)
++	{
++		auto src1 = Read<VECTOR<Type>>(state, instruction->src1);
++		auto src2 = Read<VECTOR<Type>>(state, instruction->src2);
++		constexpr size_t halfCount = VECTOR<Type>::COUNT / 2;
++		constexpr size_t start = upper ? halfCount : 0;
++		VECTOR<Type> result;
++		for(size_t i = 0; i < halfCount; i++)
++		{
++			result.e[(i * 2) + 0] = src2.e[start + i];
++			result.e[(i * 2) + 1] = src1.e[start + i];
++		}
++		Write(state, instruction->dst, result);
++		CONTINUE();
++	}
++
++	template <typename DstType, typename SrcType>
++	void ExecuteMdPack(STATE& state, const INSTRUCTION* instruction)
++	{
++		auto src1 = Read<VECTOR<SrcType>>(state, instruction->src1);
++		auto src2 = Read<VECTOR<SrcType>>(state, instruction->src2);
++		constexpr size_t halfCount = VECTOR<SrcType>::COUNT;
++		VECTOR<DstType> result;
++		for(size_t i = 0; i < halfCount; i++)
++		{
++			result.e[i] = static_cast<DstType>(src2.e[i]);
++			result.e[halfCount + i] = static_cast<DstType>(src1.e[i]);
++		}
++		Write(state, instruction->dst, result);
++		CONTINUE();
++	}
++
++	const std::map<OPERATION, HANDLER>& GetSimpleHandlers()
++	{
++		// clang-format off
++		static const std::map<OPERATION, HANDLER> handlers =
++		{
++			{ OP_ADD, &ExecuteBinary<uint32, uint32, uint32, OPI_ADD> },
++			{ OP_SUB, &ExecuteBinary<uint32, uint32, uint32, OPI_SUB> },
++			{ OP_AND, &ExecuteBinary<uint32, uint32, uint32, OPI_AND> },
++			{ OP_OR, &ExecuteBinary<uint32, uint32, uint32, OPI_OR> },
++			{ OP_XOR, &ExecuteBinary<uint32, uint32, uint32, OPI_XOR> },
++			{ OP_NOT, &ExecuteUnary<uint32, uint32, OPI_NOT> },
++			{ OP_SLL, &ExecuteBinary<uint32, uint32, uint32, OPI_SHL> },
++			{ OP_SRL, &ExecuteBinary<uint32, uint32, uint32, OPI_SHR> },
++			{ OP_SRA, &ExecuteBinary<int32, int32, uint32, OPI_SHR> },
++			{ OP_MUL, &ExecuteBinary<uint64, uint32, uint32, OPI_MUL> },
++			{ OP_MULS, &ExecuteBinary<uint64, int32, int32, OPI_MULS> },
++			{ OP_DIV, &ExecuteBinary<uint64, uint32, uint32, OPI_DIV> },
++			{ OP_DIVS, &ExecuteBinary<uint64, int32, int32, OPI_DIVS> },
++			{ OP_LZC, &ExecuteUnary<uint32, uint32, OPI_LZC> },
++			{ OP_SELECT, &ExecuteSelect },
++
++			{ OP_ADDREF, &ExecuteAddRef },
++			{ OP_ISREFNULL, &ExecuteUnary<uint32, uint64, OPI_ISNULL> },
++
++			{ OP_ADD64, &ExecuteBinary<uint64, uint64, uint64, OPI_ADD> },
++			{ OP_SUB64, &ExecuteBinary<uint64, uint64, uint64, OPI_SUB> },
++			{ OP_AND64, &ExecuteBinary<uint64, uint64, uint64, OPI_AND> },
++			{ OP_MERGETO64, &ExecuteBinary<uint64, uint32, uint32, OPI_MERGETO64> },
++			{ OP_EXTLOW64, &ExecuteUnary<uint32, uint64, OPI_EXTLOW64> },
++			{ OP_EXTHIGH64, &ExecuteUnary<uint32, uint64, OPI_EXTHIGH64> },
++			{ OP_SLL64, &ExecuteBinary<uint64, uint64, uint32, OPI_SHL> },
++			{ OP_SRL64, &ExecuteBinary<uint64, uint64, uint32, OPI_SHR> },
++			{ OP_SRA64, &ExecuteBinary<int64, int64, uint32, OPI_SHR> },
++
++			{ OP_FP_ADD_S, &ExecuteBinary<float, float, float, OPF_ADD> },
++			{ OP_FP_SUB_S, &ExecuteBinary<float, float, float, OPF_SUB> },
++			{ OP_FP_MUL_S, &ExecuteBinary<float, float, float, OPF_MUL> },
++			{ OP_FP_DIV_S, &ExecuteBinary<float, float, float, OPF_DIV> },
++			{ OP_FP_MIN_S, &ExecuteBinary<float, float, float, OPF_MIN> },
++			{ OP_FP_MAX_S, &ExecuteBinary<float, float, float, OPF_MAX> },
++			{ OP_FP_SQRT_S, &ExecuteUnary<float, float, OPF_SQRT> },
++			{ OP_FP_RSQRT_S, &ExecuteUnary<float, float, OPF_RSQRT> },
++			{ OP_FP_RCPL_S, &ExecuteUnary<float, float, OPF_RCPL> },
++			{ OP_FP_ABS_S, &ExecuteUnary<uint32, uint32, OPF_ABS> },
++			{ OP_FP_NEG_S, &ExecuteUnary<uint32, uint32, OPF_NEG> },
++			{ OP_FP_CLAMP_S, &ExecuteUnary<uint32, uint32, OPI_CLAMP> },
++			{ OP_FP_TOINT32_TRUNC_S, &ExecuteUnary<int32, float, OPF_TOINT32> },
++			{ OP_FP_TOSINGLE_I32, &ExecuteUnary<float, int32, OPF_TOSINGLE> },
++			{ OP_FP_LDCST, &ExecuteMov<uint32> },
++
++			{ OP_MERGETO256, &ExecuteMergeTo256 },
++			{ OP_MD_SRL256, &ExecuteMdSrl256 },
++
++			{ OP_MD_ADD_B, &ExecuteMdBinary<uint8, OPI_ADD> },
++			{ OP_MD_ADD_H, &ExecuteMdBinary<uint16, OPI_ADD> },
++			{ OP_MD_ADD_W, &ExecuteMdBinary<uint32, OPI_ADD> },
++			{ OP_MD_ADDSS_B, &ExecuteMdBinary<int8, OPI_ADDSAT> },
++			{ OP_MD_ADDSS_H, &ExecuteMdBinary<int16, OPI_ADDSAT> },
++			{ OP_MD_ADDSS_W, &ExecuteMdBinary<int32, OPI_ADDSAT> },
++			{ OP_MD_ADDUS_B, &ExecuteMdBinary<uint8, OPI_ADDSAT> },
++			{ OP_MD_ADDUS_H, &ExecuteMdBinary<uint16, OPI_ADDSAT> },
++			{ OP_MD_ADDUS_W, &ExecuteMdBinary<uint32, OPI_ADDSAT> },
++			{ OP_MD_SUB_B, &ExecuteMdBinary<uint8, OPI_SUB> },
++			{ OP_MD_SUB_H, &ExecuteMdBinary<uint16, OPI_SUB> },
++			{ OP_MD_SUB_W, &ExecuteMdBinary<uint32, OPI_SUB> },
++			{ OP_MD_SUBSS_B, &ExecuteMdBinary<int8, OPI_SUBSAT> },
++			{ OP_MD_SUBSS_H, &ExecuteMdBinary<int16, OPI_SUBSAT> },
++			{ OP_MD_SUBSS_W, &ExecuteMdBinary<int32, OPI_SUBSAT> },
++			{ OP_MD_SUBUS_B, &ExecuteMdBinary<uint8, OPI_SUBSAT> },
++			{ OP_MD_SUBUS_H, &ExecuteMdBinary<uint16, OPI_SUBSAT> },
++			{ OP_MD_SUBUS_W, &ExecuteMdBinary<uint32, OPI_SUBSAT> },
++
++			{ OP_MD_CLAMP_S, &ExecuteMdUnary<uint32, OPI_CLAMP> },
++
++			{ OP_MD_CMPEQ_B, &ExecuteMdCompare<uint8, OPI_EQ> },
++			{ OP_MD_CMPEQ_H, &ExecuteMdCompare<uint16, OPI_EQ> },
++			{ OP_MD_CMPEQ_W, &ExecuteMdCompare<uint32, OPI_EQ> },
++			{ OP_MD_CMPGT_B, &ExecuteMdCompare<int8, OPI_GT> },
++			{ OP_MD_CMPGT_H, &ExecuteMdCompare<int16, OPI_GT> },
++			{ OP_MD_CMPGT_W, &ExecuteMdCompare<int32, OPI_GT> },
++			{ OP_MD_CMPLT_S, &ExecuteMdCompare<float, OPI_LT> },
++			{ OP_MD_CMPGT_S, &ExecuteMdCompare<float, OPI_GT> },
++
++			{ OP_MD_MIN_H, &ExecuteMdBinary<int16, OPI_MIN> },
++			{ OP_MD_MIN_W, &ExecuteMdBinary<int32, OPI_MIN> },
++			{ OP_MD_MAX_H, &ExecuteMdBinary<int16, OPI_MAX> },
++			{ OP_MD_MAX_W, &ExecuteMdBinary<int32, OPI_MAX> },
++
++			{ OP_MD_AND, &ExecuteMdBinary<uint32, OPI_AND> },
++			{ OP_MD_OR, &ExecuteMdBinary<uint32, OPI_OR> },
++			{ OP_MD_XOR, &ExecuteMdBinary<uint32, OPI_XOR> },
++			{ OP_MD_NOT, &ExecuteMdUnary<uint32, OPI_NOT> },
++			{ OP_MD_BITSELECT, &ExecuteMdBitSelect },
++
++			{ OP_MD_MAKECLIP, &ExecuteMdMakeClip },
++			{ OP_MD_MAKESZ, &ExecuteMdMakeSz },
++
++			{ OP_MD_TOINT32_TRUNC_S, &ExecuteMdConvert<int32, float, OPF_TOINT32> },
++			{ OP_MD_TOSINGLE_I32, &ExecuteMdConvert<float, int32, OPF_TOSINGLE> },
++
++			{ OP_MD_UNPACK_LOWER_BH, &ExecuteMdUnpack<uint8, false> },
++			{ OP_MD_UNPACK_LOWER_HW, &ExecuteMdUnpack<uint16, false> },
++			{ OP_MD_UNPACK_LOWER_WD, &ExecuteMdUnpack<uint32, false> },
++			{ OP_MD_UNPACK_UPPER_BH, &ExecuteMdUnpack<uint8, true> },
++			{ OP_MD_UNPACK_UPPER_HW, &ExecuteMdUnpack<uint16, true> },
++			{ OP_MD_UNPACK_UPPER_WD, &ExecuteMdUnpack<uint32, true> },
++			{ OP_MD_PACK_HB, &ExecuteMdPack<uint8, uint16> },
++			{ OP_MD_PACK_WH, &ExecuteMdPack<uint16, uint32> },
++
++			{ OP_MD_ADD_S, &ExecuteMdBinary<float, OPF_ADD> },
++			{ OP_MD_SUB_S, &ExecuteMdBinary<float, OPF_SUB> },
++			{ OP_MD_MUL_S, &ExecuteMdBinary<float, OPF_MUL> },
++			{ OP_MD_DIV_S, &ExecuteMdBinary<float, OPF_DIV> },
++			{ OP_MD_MIN_S, &ExecuteMdBinary<float, OPF_MIN> },
++			{ OP_MD_MAX_S, &ExecuteMdBinary<float, OPF_MAX> },
++			{ OP_MD_ABS_S, &ExecuteMdUnary<uint32, OPF_ABS> },
++			{ OP_MD_NEG_S, &ExecuteMdUnary<uint32, OPF_NEG> },
++		};
++		// clang-format on
++		return handlers;
++	}
++
++	enum VALUE_KIND
++	{
++		VALUE_32,
++		VALUE_64,
++		VALUE_128,
++	};
++
++	VALUE_KIND GetValueKind(const SymbolRefPtr& symbolRef)
++	{
++		switch(symbolRef->GetSymbol()->m_type)
++		{
++		case SYM_CONSTANT:
++		case SYM_RELATIVE:
++		case SYM_TEMPORARY:
++		case SYM_FP_RELATIVE32:
++		case SYM_FP_TEMPORARY32:
++			return VALUE_32;
++		case SYM_CONSTANT64:
++		case SYM_RELATIVE64:
++		case SYM_TEMPORARY64:
++		case SYM_REL_REFERENCE:
++		case SYM_TMP_REFERENCE:
++			return VALUE_64;
++		case SYM_RELATIVE128:
++		case SYM_TEMPORARY128:
++			return VALUE_128;
++		default:
++			throw std::runtime_error("Unsupported symbol type.");
++		}
++	}
++
++	HANDLER SelectByKind(VALUE_KIND kind, HANDLER handler32, HANDLER handler64, HANDLER handler128)
++	{
++		switch(kind)
++		{
++		case VALUE_32:
++			return handler32;
++		case VALUE_64:
++			return handler64;
++		case VALUE_128:
++		default:
++			return handler128;
++		}
++	}
++}
++
++void CCodeGen_Interpreter::SetStream(Framework::CStream* stream)
++{
++	m_stream = stream;
++}
++
++unsigned int CCodeGen_Interpreter::GetAvailableRegisterCount() const
++{
++	return 0;
++}
++
++unsigned int CCodeGen_Interpreter::GetAvailableMdRegisterCount() const
++{
++	return 0;
++}
++
++bool CCodeGen_Interpreter::Has128BitsCallOperands() const
++{
++	return true;
++}
++
++bool CCodeGen_Interpreter::CanHold128BitsReturnValueInRegisters() const
++{
++	return true;
++}
++
++bool CCodeGen_Interpreter::SupportsExternalJumps() const
++{
++	//Jumping to a native function works, but jumping to something made by this code generator doesn't
++	return false;
++}
++
++bool CCodeGen_Interpreter::SupportsCmpSelect() const
++{
++	return false;
++}
++
++void CCodeGen_Interpreter::RegisterExternalSymbols(CObjectFile*) const
++{
++}
++
++uint32 CCodeGen_Interpreter::GetPointerSize() const
++{
++	static_assert(sizeof(void*) == 8, "Only 64-bit platforms are supported.");
++	return 8;
++}
++
++void CCodeGen_Interpreter::GenerateCode(const StatementList& statements, unsigned int stackSize)
++{
++	//Instruction 0 is the header
++	std::vector<INSTRUCTION> instructions(1);
++	std::vector<uint64> constants;
++
++	//Instructions whose operand is a constant, position of constants is only known at the end
++	std::vector<std::pair<size_t, OPERAND INSTRUCTION::*>> constantRefs;
++	std::vector<size_t> jumps;
++	std::map<uint32, size_t> labels;
++
++	const auto makeOperand =
++	    [&](const SymbolRefPtr& symbolRef, OPERAND INSTRUCTION::*field) -> OPERAND {
++		const auto& symbol = symbolRef->GetSymbol();
++		const auto encode = [](OPERAND_BASE base, uint32 offset) {
++			assert(offset <= OPERAND_OFFSET_MASK);
++			return (static_cast<uint32>(base) << OPERAND_BASE_SHIFT) | offset;
++		};
++		switch(symbol->m_type)
++		{
++		case SYM_CONTEXT:
++			return encode(OPERAND_BASE_CONTEXT, 0);
++		case SYM_RELATIVE:
++		case SYM_REL_REFERENCE:
++		case SYM_RELATIVE64:
++		case SYM_RELATIVE128:
++		case SYM_FP_RELATIVE32:
++			return encode(OPERAND_BASE_CONTEXT, symbol->m_valueLow);
++		case SYM_TEMPORARY:
++		case SYM_TMP_REFERENCE:
++		case SYM_TEMPORARY64:
++		case SYM_TEMPORARY128:
++		case SYM_TEMPORARY256:
++		case SYM_FP_TEMPORARY32:
++			return encode(OPERAND_BASE_STACK, symbol->m_stackLocation);
++		case SYM_CONSTANT:
++		case SYM_CONSTANT64:
++		{
++			uint32 index = static_cast<uint32>(constants.size());
++			constants.push_back((symbol->m_type == SYM_CONSTANT) ? symbol->m_valueLow : symbol->GetConstant64());
++			//Instruction hasn't been added to the list yet
++			constantRefs.push_back(std::make_pair(instructions.size(), field));
++			return encode(OPERAND_BASE_CODE, index * sizeof(uint64));
++		}
++		case SYM_CONSTANTPTR:
++			//Always goes through the 'extra' field
++			return 0;
++		default:
++			throw std::runtime_error("Unsupported symbol type.");
++		}
++	};
++
++	const auto& simpleHandlers = GetSimpleHandlers();
++
++	for(const auto& statement : statements)
++	{
++		if(statement.op == OP_NOP) continue;
++		if(statement.op == OP_LABEL)
++		{
++			labels[statement.jmpBlock] = instructions.size();
++			continue;
++		}
++
++		INSTRUCTION instruction = {};
++		if(statement.dst) instruction.dst = makeOperand(statement.dst, &INSTRUCTION::dst);
++		if(statement.src1) instruction.src1 = makeOperand(statement.src1, &INSTRUCTION::src1);
++		if(statement.src2) instruction.src2 = makeOperand(statement.src2, &INSTRUCTION::src2);
++		if(statement.src3) instruction.src3 = makeOperand(statement.src3, &INSTRUCTION::src3);
++
++		switch(statement.op)
++		{
++		case OP_MOV:
++			instruction.handler = SelectByKind(GetValueKind(statement.dst), &ExecuteMov<uint32>, &ExecuteMov<uint64>, &ExecuteMov<VECTOR_U32>);
++			break;
++
++		case OP_CMP:
++			instruction.handler = GetConditionHandler<CMP32>(statement.jmpCondition);
++			break;
++		case OP_CMP64:
++			instruction.handler = GetConditionHandler<CMP64>(statement.jmpCondition);
++			break;
++		case OP_FP_CMP_S:
++			instruction.handler = GetConditionHandler<CMPFP>(statement.jmpCondition);
++			break;
++
++		case OP_JMP:
++			instruction.handler = &ExecuteJmp;
++			instruction.extra = statement.jmpBlock;
++			jumps.push_back(instructions.size());
++			break;
++		case OP_CONDJMP:
++			if(GetValueKind(statement.src1) == VALUE_64)
++			{
++				assert(statement.src2->GetSymbol()->IsConstant() && (statement.src2->GetSymbol()->m_valueLow == 0));
++				instruction.handler = GetConditionHandler<CONDJMPREF>(statement.jmpCondition);
++			}
++			else
++			{
++				instruction.handler = GetConditionHandler<CONDJMP32>(statement.jmpCondition);
++			}
++			instruction.extra = statement.jmpBlock;
++			jumps.push_back(instructions.size());
++			break;
++		case OP_EXTERNJMP:
++		case OP_EXTERNJMP_DYN:
++			instruction.handler = &ExecuteExternJmp;
++			instruction.extra = statement.src1->GetSymbol()->GetConstantPtr();
++			break;
++		case OP_BREAK:
++			instruction.handler = &ExecuteBreak;
++			break;
++
++		case OP_PARAM:
++			if(statement.src1->GetSymbol()->m_type == SYM_CONTEXT)
++			{
++				instruction.handler = &ExecuteParamAddress;
++			}
++			else
++			{
++				instruction.handler = SelectByKind(GetValueKind(statement.src1), &ExecuteParam<uint32>, &ExecuteParam<uint64>, &ExecuteParamAddress);
++			}
++			break;
++		case OP_CALL:
++			if(statement.src2->GetSymbol()->m_valueLow > MAX_CALL_PARAMS)
++			{
++				throw std::runtime_error("Too many parameters in function call.");
++			}
++			instruction.handler = &ExecuteCall;
++			instruction.extra = statement.src1->GetSymbol()->GetConstantPtr();
++			break;
++		case OP_RETVAL:
++			instruction.handler = SelectByKind(GetValueKind(statement.dst), &ExecuteRetVal<uint32>, &ExecuteRetVal<uint64>, &ExecuteRetVal<VECTOR_U32>);
++			break;
++
++		case OP_RELTOREF:
++			instruction.handler = &ExecuteRelToRef;
++			instruction.extra = statement.src1->GetSymbol()->m_valueLow;
++			break;
++
++		case OP_LOADFROMREF:
++			if(statement.src2)
++			{
++				instruction.handler = SelectByKind(GetValueKind(statement.dst), &ExecuteLoadIdx<uint32, uint32>,
++				                                   &ExecuteLoadIdx<uint64, uint64>, &ExecuteLoadIdx<VECTOR_U32, VECTOR_U32>);
++				instruction.extra = statement.jmpCondition;
++			}
++			else
++			{
++				instruction.handler = SelectByKind(GetValueKind(statement.dst), &ExecuteLoad<uint32, uint32>,
++				                                   &ExecuteLoad<uint64, uint64>, &ExecuteLoad<VECTOR_U32, VECTOR_U32>);
++			}
++			break;
++		case OP_LOAD8FROMREF:
++			instruction.handler = statement.src2 ? &ExecuteLoadIdx<uint32, uint8> : &ExecuteLoad<uint32, uint8>;
++			instruction.extra = statement.jmpCondition;
++			break;
++		case OP_LOAD16FROMREF:
++			instruction.handler = statement.src2 ? &ExecuteLoadIdx<uint32, uint16> : &ExecuteLoad<uint32, uint16>;
++			instruction.extra = statement.jmpCondition;
++			break;
++		case OP_STOREATREF:
++			if(statement.src3)
++			{
++				instruction.handler = SelectByKind(GetValueKind(statement.src3), &ExecuteStoreIdx<uint32, uint32>,
++				                                   &ExecuteStoreIdx<uint64, uint64>, &ExecuteStoreIdx<VECTOR_U32, VECTOR_U32>);
++				instruction.extra = statement.jmpCondition;
++			}
++			else
++			{
++				instruction.handler = SelectByKind(GetValueKind(statement.src2), &ExecuteStore<uint32, uint32>,
++				                                   &ExecuteStore<uint64, uint64>, &ExecuteStore<VECTOR_U32, VECTOR_U32>);
++			}
++			break;
++		case OP_STORE8ATREF:
++			instruction.handler = statement.src3 ? &ExecuteStoreIdx<uint32, uint8> : &ExecuteStore<uint32, uint8>;
++			instruction.extra = statement.jmpCondition;
++			break;
++		case OP_STORE16ATREF:
++			instruction.handler = statement.src3 ? &ExecuteStoreIdx<uint32, uint16> : &ExecuteStore<uint32, uint16>;
++			instruction.extra = statement.jmpCondition;
++			break;
++
++		case OP_FP_SETROUNDINGMODE:
++			instruction.handler = &ExecuteSetRoundingMode;
++			instruction.extra = statement.src1->GetSymbol()->m_valueLow;
++			break;
++
++		case OP_MD_MOV_MASKED:
++			instruction.handler = &ExecuteMdMovMasked;
++			instruction.extra = statement.jmpCondition;
++			break;
++		case OP_MD_LOADFROMREF_MASKED:
++			instruction.handler = &ExecuteMdLoadMasked;
++			instruction.extra = statement.jmpCondition;
++			break;
++		case OP_MD_STOREATREF_MASKED:
++			instruction.handler = &ExecuteMdStoreMasked;
++			instruction.extra = statement.jmpCondition;
++			break;
++		case OP_MD_EXPAND_W:
++			instruction.handler = &ExecuteMdExpandW;
++			if(statement.src2)
++			{
++				//Read the selected element directly
++				instruction.src1 += statement.src2->GetSymbol()->m_valueLow * 4;
++			}
++			break;
++
++		case OP_MD_SLLH:
++			instruction.handler = &ExecuteMdShift<uint16, OPI_SHL>;
++			instruction.extra = statement.src2->GetSymbol()->m_valueLow;
++			break;
++		case OP_MD_SRLH:
++			instruction.handler = &ExecuteMdShift<uint16, OPI_SHR>;
++			instruction.extra = statement.src2->GetSymbol()->m_valueLow;
++			break;
++		case OP_MD_SRAH:
++			instruction.handler = &ExecuteMdShift<int16, OPI_SHR>;
++			instruction.extra = statement.src2->GetSymbol()->m_valueLow;
++			break;
++		case OP_MD_SLLW:
++			instruction.handler = &ExecuteMdShift<uint32, OPI_SHL>;
++			instruction.extra = statement.src2->GetSymbol()->m_valueLow;
++			break;
++		case OP_MD_SRLW:
++			instruction.handler = &ExecuteMdShift<uint32, OPI_SHR>;
++			instruction.extra = statement.src2->GetSymbol()->m_valueLow;
++			break;
++		case OP_MD_SRAW:
++			instruction.handler = &ExecuteMdShift<int32, OPI_SHR>;
++			instruction.extra = statement.src2->GetSymbol()->m_valueLow;
++			break;
++
++		default:
++			if(auto handlerIterator = simpleHandlers.find(statement.op); handlerIterator != std::end(simpleHandlers))
++			{
++				instruction.handler = handlerIterator->second;
++			}
++			else
++			{
++				throw std::runtime_error("No suitable handler found for statement.");
++			}
++			break;
++		}
++
++		instructions.push_back(instruction);
++	}
++
++	{
++		INSTRUCTION instruction = {};
++		instruction.handler = &ExecuteEnd;
++		instructions.push_back(instruction);
++	}
++
++	for(auto jump : jumps)
++	{
++		auto labelIterator = labels.find(static_cast<uint32>(instructions[jump].extra));
++		if(labelIterator == std::end(labels))
++		{
++			throw std::runtime_error("Jump to unknown label.");
++		}
++		instructions[jump].extra = labelIterator->second;
++	}
++
++	uint32 constantsOffset = static_cast<uint32>(instructions.size() * sizeof(INSTRUCTION));
++	for(const auto& constantRef : constantRefs)
++	{
++		instructions[constantRef.first].*(constantRef.second) += constantsOffset;
++	}
++
++	HEADER header = {};
++	header.stackSize = stackSize;
++	memcpy(&instructions[0], &header, sizeof(HEADER));
++
++	m_stream->Write(instructions.data(), constantsOffset);
++	m_stream->Write(constants.data(), constants.size() * sizeof(uint64));
++}
++
++void CCodeGen_Interpreter::Execute(const void* code, void* context)
++{
++	constexpr uintptr_t STACK_ALIGN = 0x20;
++
++	auto header = reinterpret_cast<const HEADER*>(code);
++	auto stack = reinterpret_cast<uintptr_t>(alloca(header->stackSize + STACK_ALIGN));
++	stack = (stack + STACK_ALIGN - 1) & ~(STACK_ALIGN - 1);
++
++	STATE state;
++	state.bases[OPERAND_BASE_CONTEXT] = reinterpret_cast<uint8*>(context);
++	state.bases[OPERAND_BASE_STACK] = reinterpret_cast<uint8*>(stack);
++	state.bases[OPERAND_BASE_CODE] = const_cast<uint8*>(reinterpret_cast<const uint8*>(code));
++	state.paramCount = 0;
++
++	auto instruction = reinterpret_cast<const INSTRUCTION*>(code) + 1;
++#ifdef INTERPRETER_TAILCALL
++	instruction->handler(state, instruction);
++#else
++	while(instruction)
++	{
++		instruction->handler(state, instruction);
++		instruction = g_nextInstruction;
++	}
++#endif
++}
++
++#endif
 diff --git a/src/Jitter_CodeGen_Wasm.cpp b/src/Jitter_CodeGen_Wasm.cpp
 index 3f86e4a..df47bc4 100644
 --- a/src/Jitter_CodeGen_Wasm.cpp
@@ -1070,6 +2611,89 @@ index cd87a1b..32fc8f3 100644
  
  	{ OP_MD_SRL256,      MATCH_VARIABLE128,    MATCH_MEMORY256,      MATCH_VARIABLE,      MATCH_NIL,      &CCodeGen_Wasm::Emit_Md_Srl256_MemMemVar                      },
  	{ OP_MD_SRL256,      MATCH_VARIABLE128,    MATCH_MEMORY256,      MATCH_CONSTANT,      MATCH_NIL,      &CCodeGen_Wasm::Emit_Md_Srl256_MemMemCst                      },
+diff --git a/src/Jitter_CodeGen_x86.cpp b/src/Jitter_CodeGen_x86.cpp
+index 61fd278..4c81cbb 100644
+--- a/src/Jitter_CodeGen_x86.cpp
++++ b/src/Jitter_CodeGen_x86.cpp
+@@ -206,7 +206,7 @@ void CCodeGen_x86::GenerateCode(const StatementList& statements, unsigned int st
+ 		for(const auto& symbolRefLabel : m_symbolReferenceLabels)
+ 		{
+ 			uint32 offset = m_assembler.GetLabelOffset(symbolRefLabel.second);
+-			m_externalSymbolReferencedHandler(symbolRefLabel.first, offset, CCodeGen::SYMBOL_REF_TYPE::NATIVE_POINTER);
++			m_externalSymbolReferencedHandler(symbolRefLabel.first, offset, m_symbolReferenceType);
+ 		}
+ 	}
+ 
+diff --git a/src/Jitter_CodeGen_x86_64.cpp b/src/Jitter_CodeGen_x86_64.cpp
+index 8fab4a8..981e66e 100644
+--- a/src/Jitter_CodeGen_x86_64.cpp
++++ b/src/Jitter_CodeGen_x86_64.cpp
+@@ -310,6 +310,11 @@ void CCodeGen_x86_64::SetPlatformAbi(PLATFORM_ABI platformAbi)
+ 	}
+ }
+ 
++void CCodeGen_x86_64::SetGenerateRelocatableCalls(bool generateRelocatableCalls)
++{
++	m_symbolReferenceType = generateRelocatableCalls ? SYMBOL_REF_TYPE::X86_PCRELATIVE : SYMBOL_REF_TYPE::NATIVE_POINTER;
++}
++
+ unsigned int CCodeGen_x86_64::GetAvailableRegisterCount() const
+ {
+ 	return m_maxRegisters;
+@@ -548,11 +553,21 @@ void CCodeGen_x86_64::Emit_Call(const STATEMENT& statement)
+ 		paramSpillOffset += emitter(m_paramRegs[i], paramSpillOffset);
+ 	}
+ 
+-	m_assembler.MovIq(CX86Assembler::rAX, src1->GetConstantPtr());
+-	auto symbolRefLabel = m_assembler.CreateLabel();
+-	m_assembler.MarkLabel(symbolRefLabel, -8);
+-	m_symbolReferenceLabels.push_back(std::make_pair(src1->GetConstantPtr(), symbolRefLabel));
+-	m_assembler.CallEd(CX86Assembler::MakeRegisterAddress(CX86Assembler::rAX));
++	if(m_symbolReferenceType == SYMBOL_REF_TYPE::X86_PCRELATIVE)
++	{
++		m_assembler.CallId(0);
++		auto symbolRefLabel = m_assembler.CreateLabel();
++		m_assembler.MarkLabel(symbolRefLabel, -4);
++		m_symbolReferenceLabels.push_back(std::make_pair(src1->GetConstantPtr(), symbolRefLabel));
++	}
++	else
++	{
++		m_assembler.MovIq(CX86Assembler::rAX, src1->GetConstantPtr());
++		auto symbolRefLabel = m_assembler.CreateLabel();
++		m_assembler.MarkLabel(symbolRefLabel, -8);
++		m_symbolReferenceLabels.push_back(std::make_pair(src1->GetConstantPtr(), symbolRefLabel));
++		m_assembler.CallEd(CX86Assembler::MakeRegisterAddress(CX86Assembler::rAX));
++	}
+ }
+ 
+ void CCodeGen_x86_64::Emit_RetVal_Reg(const STATEMENT& statement)
+@@ -599,11 +614,21 @@ void CCodeGen_x86_64::Emit_ExternJmp(const STATEMENT& statement)
+ 
+ 	m_assembler.MovEq(m_paramRegs[0], CX86Assembler::MakeRegisterAddress(g_baseRegister));
+ 	Emit_Epilog();
+-	m_assembler.MovIq(CX86Assembler::rAX, src1->GetConstantPtr());
+-	auto symbolRefLabel = m_assembler.CreateLabel();
+-	m_assembler.MarkLabel(symbolRefLabel, -8);
+-	m_symbolReferenceLabels.push_back(std::make_pair(src1->GetConstantPtr(), symbolRefLabel));
+-	m_assembler.JmpEd(CX86Assembler::MakeRegisterAddress(CX86Assembler::rAX));
++	if(m_symbolReferenceType == SYMBOL_REF_TYPE::X86_PCRELATIVE)
++	{
++		m_assembler.JmpId(0);
++		auto symbolRefLabel = m_assembler.CreateLabel();
++		m_assembler.MarkLabel(symbolRefLabel, -4);
++		m_symbolReferenceLabels.push_back(std::make_pair(src1->GetConstantPtr(), symbolRefLabel));
++	}
++	else
++	{
++		m_assembler.MovIq(CX86Assembler::rAX, src1->GetConstantPtr());
++		auto symbolRefLabel = m_assembler.CreateLabel();
++		m_assembler.MarkLabel(symbolRefLabel, -8);
++		m_symbolReferenceLabels.push_back(std::make_pair(src1->GetConstantPtr(), symbolRefLabel));
++		m_assembler.JmpEd(CX86Assembler::MakeRegisterAddress(CX86Assembler::rAX));
++	}
+ }
+ 
+ void CCodeGen_x86_64::Emit_Mov_Mem64Mem64(const STATEMENT& statement)
 diff --git a/src/Jitter_RegAlloc.cpp b/src/Jitter_RegAlloc.cpp
 index b416ed6..cf01775 100644
 --- a/src/Jitter_RegAlloc.cpp
@@ -1082,3 +2706,103 @@ index b416ed6..cf01775 100644
  		sortedSymbols.push_back(&symbolRegAllocPair);
  	}
  	sortedSymbols.sort(
+diff --git a/src/MemoryFunction.cpp b/src/MemoryFunction.cpp
+index 99bf0b1..fd6bd7e 100644
+--- a/src/MemoryFunction.cpp
++++ b/src/MemoryFunction.cpp
+@@ -10,7 +10,13 @@
+ 
+ #define BLOCK_ALIGN 0x10
+ 
+-#ifdef _WIN32
++#if defined(CODEGEN_USE_INTERPRETER)
++	#include "Jitter_CodeGen_Interpreter.h"
++	#define MEMFUNC_USE_INTERPRETER
++	#if defined(__APPLE__)
++		#include "TargetConditionals.h"
++	#endif
++#elif defined(_WIN32)
+ 	#define MEMFUNC_USE_WIN32
+ #elif defined(__APPLE__)
+ 	#include "TargetConditionals.h"
+@@ -44,7 +50,9 @@
+ 	#define MEMFUNC_USE_MMAP
+ #endif
+ 
+-#if defined(MEMFUNC_USE_WIN32)
++#if defined(MEMFUNC_USE_INTERPRETER)
++//Nothing to include
++#elif defined(MEMFUNC_USE_WIN32)
+ #include <windows.h>
+ #elif defined(MEMFUNC_USE_MACHVM)
+ #include <mach/mach_init.h>
+@@ -334,7 +342,11 @@ CMemoryFunction::CMemoryFunction()
+ CMemoryFunction::CMemoryFunction(const void* code, size_t size)
+ : m_code(nullptr)
+ {
+-#if defined(MEMFUNC_USE_WIN32)
++#if defined(MEMFUNC_USE_INTERPRETER)
++	m_size = size;
++	m_code = framework_aligned_alloc(size, BLOCK_ALIGN);
++	memcpy(m_code, code, size);
++#elif defined(MEMFUNC_USE_WIN32)
+ 	m_size = size;
+ 	m_code = framework_aligned_alloc(size, BLOCK_ALIGN);
+ 	memcpy(m_code, code, size);
+@@ -407,7 +419,9 @@ CMemoryFunction::~CMemoryFunction()
+ 
+ void CMemoryFunction::ClearCache()
+ {
+-#ifdef __APPLE__
++#if defined(MEMFUNC_USE_INTERPRETER)
++	//Not native code
++#elif defined(__APPLE__)
+ 	sys_icache_invalidate(m_code, m_size);
+ #elif defined(MEMFUNC_USE_MMAP)
+ 	#if defined(__arm__) || defined(__aarch64__)
+@@ -420,7 +434,7 @@ void CMemoryFunction::Reset()
+ {
+ 	if(m_code != nullptr)
+ 	{
+-#if defined(MEMFUNC_USE_WIN32)
++#if defined(MEMFUNC_USE_WIN32) || defined(MEMFUNC_USE_INTERPRETER)
+ 		framework_aligned_free(m_code);
+ #elif defined(MEMFUNC_USE_MACHVM)
+ 		vm_deallocate(mach_task_self(), reinterpret_cast<vm_address_t>(m_code), m_size);
+@@ -467,9 +481,13 @@ CMemoryFunction& CMemoryFunction::operator =(CMemoryFunction&& rhs)
+ 
+ void CMemoryFunction::operator()(void* context)
+ {
++#if defined(MEMFUNC_USE_INTERPRETER)
++	Jitter::CCodeGen_Interpreter::Execute(m_code, context);
++#else
+ 	typedef void (*FctType)(void*);
+ 	auto fct = reinterpret_cast<FctType>(m_code);
+ 	fct(context);
++#endif
+ }
+ 
+ void* CMemoryFunction::GetCode() const
+diff --git a/src/X86Assembler.cpp b/src/X86Assembler.cpp
+index 1848bd3..3ce91fb 100644
+--- a/src/X86Assembler.cpp
++++ b/src/X86Assembler.cpp
+@@ -501,6 +501,18 @@ void CX86Assembler::CallEd(const CAddress& address)
+ 	WriteEvOp(0xFF, 0x02, false, address);
+ }
+ 
++void CX86Assembler::CallId(uint32 offset)
++{
++	WriteByte(0xE8);
++	WriteDWord(offset);
++}
++
++void CX86Assembler::JmpId(uint32 offset)
++{
++	WriteByte(0xE9);
++	WriteDWord(offset);
++}
++
+ void CX86Assembler::CmoveEd(REGISTER registerId, const CAddress& address)
+ {
+ 	WriteEvGvOp0F(0x44, false, address, registerId);

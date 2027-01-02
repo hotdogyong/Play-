@@ -8,6 +8,11 @@ CMA_VU::CMA_VU(uint32 vuMemAddressMask)
 	SetupReflectionTables();
 }
 
+uint32 CMA_VU::GetVuMemAddressMask() const
+{
+	return m_Lower.GetVuMemAddressMask();
+}
+
 void CMA_VU::CompileInstruction(uint32 nAddress, CMipsJitter* codeGen, CMIPS* pCtx, uint32 instrPosition)
 {
 	SetupQuickVariables(nAddress, codeGen, pCtx, instrPosition);

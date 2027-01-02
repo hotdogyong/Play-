@@ -10,6 +10,7 @@
 #import "BackgroundLayer.h"
 #import "CoverViewCell.h"
 #import "AltServerJitService.h"
+#include "AotLibrary.h"
 
 //iOS 26 JIT support, implemented in CodeGen's MemoryFunction.cpp. An executable
 //region can only be obtained from the attached debugger while its script is
@@ -19,6 +20,10 @@ extern "C" bool MemFunc_IsJitReady(void);
 
 static bool IsJitAvailable()
 {
+#ifdef CODEGEN_USE_INTERPRETER
+	//Code is never generated at runtime
+	return true;
+#endif
 	//On iOS 26 an executable region can only come from the attached debugger,
 	//so having obtained one is the authoritative signal. The ppid check below
 	//doesn't detect debuggers that attach after launch (ie. StikDebug).
@@ -231,6 +236,21 @@ static NSString* const reuseIdentifier = @"coverCell";
 
 - (BOOL)shouldPerformSegueWithIdentifier:(NSString*)identifier sender:(id)sender
 {
+#ifdef AOT_LIBRARY_ENABLED
+	if([identifier isEqualToString:@"showEmulator"] && !Aot::CLibrary::GetInstance().IsLoaded())
+	{
+		NSString* message = [NSString stringWithFormat:@"Games will be very slow because the block library can't be used (%s).", Aot::CLibrary::GetInstance().GetStatus().c_str()];
+		UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Block library unavailable" message:message preferredStyle:UIAlertControllerStyleAlert];
+		[alert addAction:[UIAlertAction actionWithTitle:@"Continue"
+		                                          style:UIAlertActionStyleDefault
+		                                        handler:^(UIAlertAction*) {
+			                                      [self performSegueWithIdentifier:@"showEmulator" sender:sender];
+		                                        }]];
+		[alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+		[self presentViewController:alert animated:YES completion:nil];
+		return NO;
+	}
+#endif
 	if([identifier isEqualToString:@"showEmulator"] && !IsJitAvailable())
 	{
 		UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"JIT unavailable" message:@"JIT doesn't seem to be available at the moment. If JIT is not available, the emulator will crash. Do you wish to continue?" preferredStyle:UIAlertControllerStyleAlert];

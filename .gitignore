@@ -40,3 +40,8 @@ xcuserdata
 
 # npm
 node_modules
+
+# AotTool output files, made from games
+*.blocks
+MissingBlocks.bin
+PlayBlocks.dylib

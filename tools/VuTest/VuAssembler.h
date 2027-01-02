@@ -5,6 +5,9 @@
 
 #include "Types.h"
 
+//Defined by system headers on some platforms
+#undef MAX
+
 class CVuAssembler
 {
 public:

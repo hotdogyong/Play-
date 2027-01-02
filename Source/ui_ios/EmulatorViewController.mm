@@ -16,6 +16,7 @@
 #include "PH_Generic.h"
 #include "sound/SH_OpenAL/SH_OpenAL.h"
 #include "../ui_shared/StatsManager.h"
+#include "AotLibrary.h"
 
 CPS2VM* g_virtualMachine = nullptr;
 CGSHandler::NewFrameEvent::Connection g_gsNewFrameConnection;
@@ -442,6 +443,12 @@ CPS2VM::NewFrameEvent::Connection g_newFrameConnection;
 	uint32 frames = CStatsManager::GetInstance().GetFrames();
 	uint32 dcpf = (frames != 0) ? (drawCallCount / frames) : 0;
 	self.fpsCounterLabel.text = [NSString stringWithFormat:@"%d f/s, %d dc/f", frames, dcpf];
+#ifdef AOT_LIBRARY_ENABLED
+	{
+		const auto& library = Aot::CLibrary::GetInstance();
+		self.fpsCounterLabel.text = [self.fpsCounterLabel.text stringByAppendingFormat:@", blocks: %d, missing: %d", library.GetFoundBlockCount(), library.GetMissingBlockCount()];
+	}
+#endif
 	[self.fpsCounterLabel sizeToFit];
 #ifdef PROFILE
 	self.profilerStatsLabel.text = [NSString stringWithUTF8String:CStatsManager::GetInstance().GetProfilingInfo().c_str()];

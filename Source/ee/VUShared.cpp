@@ -143,7 +143,7 @@ size_t VUShared::GetAccumulatorElement(unsigned int nElement)
 	return offsetof(CMIPS, m_State.nCOP2A.nV[nElement]);
 }
 
-void TestVectorNaN(CMIPS* context, uint32 dest, uint32 offset)
+extern "C" void VU_TestVectorNaN(CMIPS* context, uint32 dest, uint32 offset)
 {
 	for(int i = 0; i < 4; i++)
 	{
@@ -158,7 +158,7 @@ void CheckVectorNaN(CMipsJitter* codeGen, uint8 dest, size_t vector)
 	codeGen->PushCtx();
 	codeGen->PushCst(dest);
 	codeGen->PushCst(vector);
-	codeGen->Call(reinterpret_cast<void*>(&TestVectorNaN), 3, Jitter::CJitter::RETURN_VALUE_NONE);
+	codeGen->Call(reinterpret_cast<void*>(&VU_TestVectorNaN), 3, Jitter::CJitter::RETURN_VALUE_NONE);
 }
 
 void VUShared::PullVector(CMipsJitter* codeGen, uint8 dest, size_t vector)

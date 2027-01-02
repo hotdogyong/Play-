@@ -3,6 +3,7 @@
 #include "AppConfig.h"
 #include "PreferenceDefs.h"
 #include "../gs/GSH_OpenGL/GSH_OpenGL.h"
+#include "AotLibrary.h"
 
 @implementation SettingsViewController
 
@@ -46,6 +47,9 @@
 	[enableAltServerJIT setOn:CAppConfig::GetInstance().GetPreferenceBoolean(PREFERENCE_ALTSTORE_JIT_ENABLED)];
 
 	NSString* versionString = [NSString stringWithFormat:@"%s - %s", PLAY_VERSION, __DATE__];
+#ifdef AOT_LIBRARY_ENABLED
+	versionString = [versionString stringByAppendingFormat:@" - %s", Aot::CLibrary::GetInstance().GetStatus().c_str()];
+#endif
 	versionInfoLabel.text = versionString;
 }
 

@@ -10,7 +10,15 @@ public:
 
 	bool IsLinkable() const;
 
+	enum VU_COMPILE_VARIANT : uint32
+	{
+		COMPILE_VARIANT_HINTS_MASK = 0x0F,
+		COMPILE_VARIANT_VU1 = (1 << 4),
+	};
+
 protected:
+	uint32 GetCompileVariant() const override;
+	std::vector<uint32> GetReferencedAddresses() const override;
 	void CompileRange(CMipsJitter*) override;
 
 private:

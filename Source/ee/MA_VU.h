@@ -12,6 +12,8 @@ class CMA_VU : public CMIPSArchitecture
 public:
 	CMA_VU(uint32);
 
+	uint32 GetVuMemAddressMask() const;
+
 	void CompileInstruction(uint32, CMipsJitter*, CMIPS*, uint32) override;
 	void GetInstructionMnemonic(CMIPS*, uint32, uint32, char*, unsigned int) override;
 	void GetInstructionOperands(CMIPS*, uint32, uint32, char*, unsigned int) override;
@@ -176,6 +178,11 @@ private:
 	public:
 		CLower(uint32);
 
+		uint32 GetVuMemAddressMask() const
+		{
+			return m_vuMemAddressMask;
+		}
+
 		void SetupReflectionTables();
 		void CompileInstruction(uint32, CMipsJitter*, CMIPS*, uint32) override;
 		void GetInstructionMnemonic(CMIPS*, uint32, uint32, char*, unsigned int);
@@ -214,7 +221,7 @@ private:
 		uint16 m_nImm15S = 0;
 		uint32 m_nImm24 = 0;
 		uint32 m_relativePipeTime = 0;
-		uint32 m_vuMemAddressMask;
+		const uint32 m_vuMemAddressMask;
 
 		void SetBranchAddress(int32);
 		void SetBranchAddressConditional(Jitter::CONDITION, int32);

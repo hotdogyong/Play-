@@ -10,7 +10,16 @@ public:
 	void SetFpRoundingMode(Jitter::CJitter::ROUNDINGMODE);
 	void SetIsIdleLoopBlock();
 
+	enum EE_COMPILE_VARIANT : uint32
+	{
+		COMPILE_VARIANT_ROUNDING_MODE_MASK = 0x07,
+		COMPILE_VARIANT_IDLE_LOOP = (1 << 3),
+		COMPILE_VARIANT_ACCURATE_ADD_SUB = (1 << 4),
+		COMPILE_VARIANT_TLB = (1 << 6),
+	};
+
 protected:
+	uint32 GetCompileVariant() const override;
 	void CompileProlog(CMipsJitter*) override;
 	void CompileEpilog(CMipsJitter*, bool) override;
 
