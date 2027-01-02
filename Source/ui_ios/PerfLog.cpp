@@ -1,8 +1,11 @@
 #include "PerfLog.h"
 #include <ctime>
 #include "AotLibrary.h"
+#include "AppConfig.h"
 #include "EmulationStats.h"
 #include "PerfCounters.h"
+#include "PreferenceDefs.h"
+#include "gs/GSH_OpenGL/GSH_OpenGL.h"
 
 static const char* const g_activityNames[CEmulationStats::ACTIVITY_MAX] =
     {
@@ -24,6 +27,9 @@ CPerfLog::CPerfLog(CPS2VM& virtualMachine, const fs::path& path)
     : m_sampler(virtualMachine)
     , m_lastUpdateTime(Clock::now())
 {
+	auto gsHandlerId = CAppConfig::GetInstance().GetPreferenceInteger(PREFERENCE_VIDEO_GS_HANDLER);
+	m_renderer = (gsHandlerId == PREFERENCE_VALUE_VIDEO_GS_HANDLER_VULKAN) ? "vulkan" : "opengl";
+
 	//Get rid of what was accumulated before game was started
 	for(uint32 i = 0; i < CPerfCounters::COUNTER_MAX; i++)
 	{
@@ -37,6 +43,7 @@ CPerfLog::CPerfLog(CPS2VM& virtualMachine, const fs::path& path)
 	m_file = fopen(path.string().c_str(), "w");
 	if(!m_file) return;
 	fprintf(m_file, "time,frames,emulationMs,maxFrameMs,gsMs,gsWaitMs,compileCount,compileMs,shaderCount,shaderMs,pipelines,"
+	                "presentMs,uploadMs,uploads,draws,fbSwitches,feedbackDraws,feedbackCopies,renderer,scale,"
 	                "interpreted%%,blocksFound,blocksMissing,eeBlocks,iopBlocks,vuBlocks,vu1Programs");
 	for(auto name : g_activityNames)
 	{
@@ -59,6 +66,12 @@ void CPerfLog::Update()
 	auto compile = CPerfCounters::Fetch(CPerfCounters::COUNTER_BLOCK_COMPILE);
 	auto shader = CPerfCounters::Fetch(CPerfCounters::COUNTER_SHADER_COMPILE);
 	auto pipeline = CPerfCounters::Fetch(CPerfCounters::COUNTER_PIPELINE);
+	auto present = CPerfCounters::Fetch(CPerfCounters::COUNTER_PRESENT);
+	auto upload = CPerfCounters::Fetch(CPerfCounters::COUNTER_TEXTURE_UPLOAD);
+	auto draw = CPerfCounters::Fetch(CPerfCounters::COUNTER_DRAW);
+	auto framebufferSwitch = CPerfCounters::Fetch(CPerfCounters::COUNTER_FRAMEBUFFER_SWITCH);
+	auto feedbackDraw = CPerfCounters::Fetch(CPerfCounters::COUNTER_FEEDBACK_DRAW);
+	auto feedbackCopy = CPerfCounters::Fetch(CPerfCounters::COUNTER_FEEDBACK_COPY);
 	uint32 eeBlocks = CEmulationStats::Fetch(CEmulationStats::COUNTER_EE_BLOCKS);
 	uint32 iopBlocks = CEmulationStats::Fetch(CEmulationStats::COUNTER_IOP_BLOCKS);
 	uint32 vuBlocks = CEmulationStats::Fetch(CEmulationStats::COUNTER_VU_BLOCKS);
@@ -91,10 +104,13 @@ void CPerfLog::Update()
 #endif
 
 	//Times are for one frame, except for those of things that don't happen all the time
-	fprintf(m_file, "%s,%.1f,%.1f,%.1f,%.1f,%.1f,%u,%.1f,%u,%.1f,%u,%.1f,%u,%u,%u,%u,%u,%u",
+	fprintf(m_file, "%s,%.1f,%.1f,%.1f,%.1f,%.1f,%u,%.1f,%u,%.1f,%u,%.1f,%.1f,%.1f,%.0f,%.1f,%.1f,%.1f,%s,%d,%.1f,%u,%u,%u,%u,%u,%u",
 	        timeText, emulation.count / elapsed, toMs(emulation.totalTime) / frameCount, toMs(emulation.maxTime),
 	        toMs(gs.totalTime) / frameCount, toMs(gsWait.totalTime) / frameCount,
 	        compile.count, toMs(compile.totalTime), shader.count, toMs(shader.totalTime), pipeline.count,
+	        toMs(present.totalTime) / frameCount, toMs(upload.totalTime) / frameCount, upload.count / frameCount,
+	        draw.count / frameCount, framebufferSwitch.count / frameCount, feedbackDraw.count / frameCount, feedbackCopy.count / frameCount,
+	        m_renderer.c_str(), CAppConfig::GetInstance().GetPreferenceInteger(PREF_CGSH_OPENGL_RESOLUTION_FACTOR),
 	        toPercent(samples.interpreted), blocksFound, blocksMissing, eeBlocks, iopBlocks, vuBlocks, vu1Programs);
 	for(auto count : samples.activities)
 	{

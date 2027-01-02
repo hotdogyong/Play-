@@ -4,6 +4,7 @@
 #include <mutex>
 #include <unordered_map>
 #include <unordered_set>
+#include "GSH_OpenGL_FeedbackTracker.h"
 #include "../GSHandler.h"
 #include "../GsDebuggerInterface.h"
 #include "../GsCachedArea.h"
@@ -368,6 +369,8 @@ private:
 	void ResetTexture0Sampler();
 #ifdef GLES_COMPATIBILITY
 	bool IsSamplingRenderTarget() const;
+	CFeedbackTracker::RECT GetSampledRect() const;
+	CFeedbackTracker::RECT GetDrawnRect() const;
 	void UpdateFeedbackTexture();
 #endif
 
@@ -454,6 +457,7 @@ private:
 	Framework::OpenGl::CTexture m_feedbackTexture;
 	uint32 m_feedbackTextureWidth = 0;
 	uint32 m_feedbackTextureHeight = 0;
+	CFeedbackTracker m_feedbackTracker;
 
 	TextureCache m_textureCache;
 	PaletteList m_paletteCache;

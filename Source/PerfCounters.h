@@ -20,6 +20,11 @@ public:
 		COUNTER_TEXTURE_UPLOAD,  //Textures updated from GS memory
 		COUNTER_DISC_READ,       //Emulation thread waiting for data coming from a disc image
 		COUNTER_DROPPED_PRESENT, //Frames that were not presented because the previous ones are still pending
+		COUNTER_PRESENT,         //GS thread handing over a frame to be displayed, can include waiting for the GPU
+		COUNTER_DRAW,            //Draw calls
+		COUNTER_FRAMEBUFFER_SWITCH,
+		COUNTER_FEEDBACK_DRAW, //Draw calls that sample from the framebuffer they're drawing into
+		COUNTER_FEEDBACK_COPY, //Copies made for these draw calls
 		COUNTER_MAX,
 	};
 

@@ -2,6 +2,7 @@
 #include <assert.h>
 #include <cstring>
 #include <math.h>
+#include <cmath>
 
 #include "AppConfig.h"
 #include "../GsPixelFormats.h"
@@ -111,6 +112,7 @@ void CGSH_OpenGL::ReleaseImpl()
 	m_feedbackTexture.Reset();
 	m_feedbackTextureWidth = 0;
 	m_feedbackTextureHeight = 0;
+	m_feedbackTracker.Invalidate();
 	m_primBuffer.Reset();
 	m_primVertexArray.Reset();
 	m_vertexParamsBuffer.Reset();
@@ -131,6 +133,7 @@ void CGSH_OpenGL::ResetImpl()
 	PalCache_Flush();
 	m_framebuffers.clear();
 	m_depthbuffers.clear();
+	m_feedbackTracker.Invalidate();
 	m_vertexBuffer.clear();
 	m_renderState.isValid = false;
 	m_validGlState = 0;
@@ -259,7 +262,10 @@ void CGSH_OpenGL::FlipImpl(const DISPLAY_INFO& dispInfo)
 		glBindTexture(GL_TEXTURE_2D, 0);
 	}
 
-	PresentBackbuffer();
+	{
+		CPerfTimer perfTimer(CPerfCounters::COUNTER_PRESENT);
+		PresentBackbuffer();
+	}
 	CGSHandler::FlipImpl(dispInfo);
 }
 
@@ -286,6 +292,7 @@ void CGSH_OpenGL::NotifyPreferencesChangedImpl()
 	PalCache_Flush();
 	m_framebuffers.clear();
 	m_depthbuffers.clear();
+	m_feedbackTracker.Invalidate();
 	m_renderState.isValid = false;
 	m_validGlState = 0;
 	CGSHandler::NotifyPreferencesChangedImpl();
@@ -1188,6 +1195,11 @@ void CGSH_OpenGL::SetupFramebuffer(uint64 frameReg, uint64 zbufReg, uint64 sciss
 
 	assert(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE);
 
+	if(m_renderState.framebufferHandle != framebuffer->m_framebuffer)
+	{
+		CPerfCounters::Add(CPerfCounters::COUNTER_FRAMEBUFFER_SWITCH);
+	}
+
 	m_renderState.framebufferHandle = framebuffer->m_framebuffer;
 	//When multisampling, we're not drawing directly into the texture
 	m_renderState.framebufferTextureHandle = m_multisampleEnabled ? 0 : static_cast<GLuint>(framebuffer->m_texture);
@@ -1934,8 +1946,89 @@ bool CGSH_OpenGL::IsSamplingRenderTarget() const
 	return (m_renderState.texture0Handle != 0) && (m_renderState.texture0Handle == m_renderState.framebufferTextureHandle);
 }
 
+CFeedbackTracker::RECT CGSH_OpenGL::GetSampledRect() const
+{
+	float width = static_cast<float>(m_renderState.viewportWidth);
+	float height = static_cast<float>(m_renderState.viewportHeight);
+
+	const CFeedbackTracker::RECT textureRect = {0, 0, m_renderState.viewportWidth, std::min<int32>(m_nTexHeight, m_renderState.viewportHeight)};
+
+	auto clamp = make_convertible<CLAMP>(m_renderState.clampReg);
+	if((clamp.nWMS > CLAMP_MODE_CLAMP) || (clamp.nWMT > CLAMP_MODE_CLAMP)) return textureRect;
+
+	float minS = INFINITY, minT = INFINITY;
+	float maxS = -INFINITY, maxT = -INFINITY;
+	for(const auto& vertex : m_vertexBuffer)
+	{
+		//Coordinates in between vertices can be outside of the range otherwise
+		if(!(vertex.q > 0)) return textureRect;
+		float s = ((vertex.s * m_vertexParams.texMatrix[0]) + m_vertexParams.texMatrix[12]) / vertex.q;
+		float t = ((vertex.t * m_vertexParams.texMatrix[5]) + m_vertexParams.texMatrix[13]) / vertex.q;
+		//Don't let something that's not a number go unnoticed
+		if(!std::isfinite(s) || !std::isfinite(t)) return textureRect;
+		minS = std::min(minS, s);
+		minT = std::min(minT, t);
+		maxS = std::max(maxS, s);
+		maxT = std::max(maxT, t);
+	}
+
+	//Neighbors are needed when filtering. Ignore those that would barely contribute, screen areas are usually
+	//processed one next to the other and would seem to overlap otherwise.
+	static const float maxIgnoredWeight = 1.0f / 16.0f;
+	bool filtered = m_renderState.shaderCaps.texBilinearFilter ||
+	                (m_renderState.texture0MinFilter != GL_NEAREST) || (m_renderState.texture0MagFilter != GL_NEAREST);
+	float marginBefore = filtered ? (0.5f - maxIgnoredWeight) : 0.0f;
+	float marginAfter = m_renderState.shaderCaps.texBilinearFilter ? 1.0f : marginBefore;
+
+	CFeedbackTracker::RECT rect;
+	if(!CFeedbackTracker::MakeRect(rect, (minS * width) - marginBefore, (minT * height) - marginBefore,
+	                               (maxS * width) + marginAfter, (maxT * height) + marginAfter))
+	{
+		return textureRect;
+	}
+
+	//Repeats or gets clamped
+	if(!textureRect.Contains(rect)) return textureRect;
+	if(rect.IsEmpty()) return textureRect;
+	return rect;
+}
+
+CFeedbackTracker::RECT CGSH_OpenGL::GetDrawnRect() const
+{
+	const CFeedbackTracker::RECT scissorRect =
+	    {
+	        m_renderState.scissorX,
+	        m_renderState.scissorY,
+	        m_renderState.scissorX + m_renderState.scissorWidth,
+	        m_renderState.scissorY + m_renderState.scissorHeight,
+	    };
+
+	float minX = INFINITY, minY = INFINITY;
+	float maxX = -INFINITY, maxY = -INFINITY;
+	for(const auto& vertex : m_vertexBuffer)
+	{
+		if(!std::isfinite(vertex.x) || !std::isfinite(vertex.y)) return scissorRect;
+		minX = std::min(minX, vertex.x);
+		minY = std::min(minY, vertex.y);
+		maxX = std::max(maxX, vertex.x);
+		maxY = std::max(maxY, vertex.y);
+	}
+
+	//Points and lines cover pixels around them
+	bool hasArea = (m_primitiveType != PRIM_POINT) && (m_primitiveType != PRIM_LINE) && (m_primitiveType != PRIM_LINESTRIP);
+	float margin = hasArea ? 0.0f : 1.0f;
+
+	CFeedbackTracker::RECT rect;
+	if(!CFeedbackTracker::MakeRect(rect, minX - margin, minY - margin, maxX + margin, maxY + margin)) return scissorRect;
+	return rect.Intersection(scissorRect);
+}
+
 void CGSH_OpenGL::UpdateFeedbackTexture()
 {
+	CPerfCounters::Add(CPerfCounters::COUNTER_FEEDBACK_DRAW);
+	if(m_feedbackTracker.IsCopyUpToDate(m_renderState.framebufferHandle, GetSampledRect())) return;
+	CPerfCounters::Add(CPerfCounters::COUNTER_FEEDBACK_COPY);
+
 	//WebGL drops draw calls that sample from the texture they're drawing into and the results
 	//are undefined with OpenGL ES. Games do that to flip the screen for example.
 	//Make a copy of the current contents of the framebuffer that can be sampled from.
@@ -1962,6 +2055,9 @@ void CGSH_OpenGL::UpdateFeedbackTexture()
 	glBindFramebuffer(GL_FRAMEBUFFER, m_renderState.framebufferHandle);
 	glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, copyHeight);
 	CHECKGLERROR();
+
+	m_feedbackTracker.OnCopy(m_renderState.framebufferHandle,
+	                         {0, 0, m_renderState.viewportWidth, std::min<int32>(m_nTexHeight, m_renderState.viewportHeight)});
 
 	m_validGlState |= GLSTATE_FRAMEBUFFER;
 }
@@ -2117,8 +2213,14 @@ void CGSH_OpenGL::DoRenderPass()
 	}
 
 	glDrawArrays(primitiveMode, 0, m_vertexBuffer.size());
+	CPerfCounters::Add(CPerfCounters::COUNTER_DRAW);
 
 #ifdef GLES_COMPATIBILITY
+	if(m_feedbackTracker.IsTracking(m_renderState.framebufferHandle))
+	{
+		m_feedbackTracker.OnDraw(m_renderState.framebufferHandle, GetDrawnRect());
+	}
+
 	if(samplingRenderTarget)
 	{
 		//The next draw call might use the same texture without drawing into it
@@ -2185,6 +2287,9 @@ void CGSH_OpenGL::CopyToFb(
 	m_validGlState &= ~(GLSTATE_BLEND | GLSTATE_COLORMASK | GLSTATE_SCISSOR | GLSTATE_PROGRAM);
 	m_validGlState &= ~(GLSTATE_VIEWPORT | GLSTATE_DEPTHTEST | GLSTATE_DEPTHMASK);
 	m_validGlState &= ~(GLSTATE_TEXTURE | GLSTATE_PRIM_BUFFERS);
+
+	//This draws into the framebuffer without going through a render pass
+	m_feedbackTracker.Invalidate();
 
 	ResetTexture0Sampler();
 
@@ -2497,6 +2602,8 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
 
 		const auto& srcFramebuffer = (*srcFramebufferIterator);
 		const auto& dstFramebuffer = (*dstFramebufferIterator);
+
+		m_feedbackTracker.Invalidate();
 
 		m_validGlState &= ~GLSTATE_FRAMEBUFFER;
 		glBindFramebuffer(GL_FRAMEBUFFER, dstFramebuffer->m_framebuffer);

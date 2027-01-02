@@ -29,6 +29,7 @@ endif()
 add_library(gsh_opengl STATIC 
 	GSH_OpenGL.cpp
 	GSH_OpenGL.h
+	GSH_OpenGL_FeedbackTracker.h
 	GSH_OpenGL_Shader.cpp
 	GSH_OpenGL_Texture.cpp
 )

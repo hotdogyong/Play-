@@ -72,6 +72,8 @@ enum
 #define PAGE_TARGET (SCREEN_PAGES * 3)
 #define PAGE_TEXTURES (PAGE_TARGET + 8)
 
+#define PAGE_STRIP (PAGE_TEXTURES + 28)
+
 #define BLOCK(page) ((page)*32)
 #define TEXTURE_T8(index) (BLOCK(PAGE_TEXTURES) + (index)*32)
 #define TEXTURE_T4(index) (BLOCK(PAGE_TEXTURES + 4) + (index)*32)
@@ -363,6 +365,85 @@ static void drawCell(int x, int y, int layer)
 	setScissor(0, 0, SCREEN_WIDTH - 1, SCREEN_HEIGHT - 1);
 }
 
+//Coordinates are at the center of texels, rows can be mirrored by using a starting point that's on the right
+static void copyTile(u32 flags, int x, int y, int u, int v, int mirrored, u64 rgba)
+{
+	int u0 = (u * 16) + 8;
+	int v0 = (v * 16) + 8;
+	int u1 = u0 + ((mirrored ? -64 : 64) * 16);
+	reg(PRIM, PRIM_SPRITE | PRIM_FST | PRIM_TME | flags);
+	reg(RGBAQ, rgba);
+	reg(UV, (u64)u0 | ((u64)v0 << 16));
+	reg(XYZ2, position(x, y, 1));
+	reg(UV, (u64)u1 | ((u64)(v0 + (32 * 16)) << 16));
+	reg(XYZ2, position(x + 64, y + 32, 1));
+}
+
+//Flips the whole screen in strips made of small areas, left and right sides are swapped by using a separate buffer
+static void flipScreen(u32 framePage)
+{
+	u64 screen = tex0(BLOCK(framePage), SCREEN_WIDTH, PSMCT32, 10, 9, 1, 0);
+	u64 strip = tex0(BLOCK(PAGE_STRIP), SCREEN_WIDTH, PSMCT32, 10, 6, 1, 0);
+	u64 gray = color(128, 128, 128, 0x80);
+	reg(TEST_1, TEST_Z_ALWAYS);
+	reg(ALPHA_1, 0x44);
+	reg(CLAMP_1, 0x05);
+	reg(TEX1_1, 0x60);
+	reg(ZBUF_1, PAGE_Z | (1ULL << 32));
+	for(int top = 0; top < SCREEN_HEIGHT; top += 64)
+	{
+		setFrame(PAGE_STRIP, SCREEN_WIDTH, PSMCT32, 0);
+		setScissor(0, 0, SCREEN_WIDTH - 1, 63);
+		reg(TEX0_1, screen);
+		for(int i = 0; i < 10; i++)
+		{
+			copyTile(0, (i / 2) * 64, (i & 1) * 32, (i / 2) * 64, top + ((i & 1) * 32), 0, gray);
+		}
+
+		setFrame(framePage, SCREEN_WIDTH, PSMCT32, 0);
+		setScissor(0, 0, SCREEN_WIDTH - 1, SCREEN_HEIGHT - 1);
+		for(int i = 0; i < 10; i++)
+		{
+			int x = (i / 2) * 64;
+			int y = top + ((i & 1) * 32);
+			copyTile(0, x, y, SCREEN_WIDTH - 1 - x, y, 1, gray);
+			//Blend with something that's close
+			copyTile(PRIM_ABE, x, y, SCREEN_WIDTH - 1 - x, y + 1, 1, color(128, 128, 128, 0x40));
+		}
+
+		reg(TEX0_1, strip);
+		for(int i = 0; i < 10; i++)
+		{
+			int x = (SCREEN_WIDTH / 2) + ((i / 2) * 64);
+			copyTile(0, x, top + ((i & 1) * 32), SCREEN_WIDTH - 1 - x, (i & 1) * 32, 1, gray);
+		}
+	}
+
+	//Everything that's read here depends on what has just been drawn
+	reg(TEX0_1, screen);
+	for(int i = 0; i < 24; i++)
+	{
+		copyTile(PRIM_ABE, 200 + (i * 8), 180 + (i * 4), 190 + (i * 8), 175 + (i * 4), 0, color(160, 120, 128, 0x60));
+		setScissor(0, 0, SCREEN_WIDTH - 1 - i, SCREEN_HEIGHT - 1);
+	}
+	for(int i = 0; i < 12; i++)
+	{
+		//Drawn by triangles that are only partly visible, gets read through the edges of the screen after that
+		setScissor(40, 60, 140 + (i * 4), 160);
+		reg(PRIM, PRIM_TRIANGLESTRIP | PRIM_FST | PRIM_TME | PRIM_ABE);
+		reg(RGBAQ, color(128, 140, 160, 0x50));
+		for(int j = 0; j < 4; j++)
+		{
+			reg(UV, texel(20 + (i * 3) + ((j & 1) * 90), 50 + (i * 2) + ((j >> 1) * 70)));
+			reg(XYZ2, position(30 + (i * 5) + ((j & 1) * 80), 55 + (i * 3) + ((j >> 1) * 90), 1));
+		}
+		setScissor(0, 0, SCREEN_WIDTH - 1, SCREEN_HEIGHT - 1);
+		sprite(PRIM_TME, 560, 100 + (i * 8), 660, 160 + (i * 8), 600, 90 + (i * 8), 700, 150 + (i * 8), 1, color(120, 128, 128, 0x80));
+	}
+	reg(ZBUF_1, PAGE_Z);
+	send();
+}
+
 static void drawFrame(u32 framePage)
 {
 	g_random = 0x1234;
@@ -457,6 +538,9 @@ static void drawFrame(u32 framePage)
 	setScissor(140, 396, 200, 430);
 	sprite(PRIM_TME, 130, 392, 210, 440, 0, 0, 64, 64, 1, color(128, 128, 128, 0x80));
 	setScissor(0, 0, SCREEN_WIDTH - 1, SCREEN_HEIGHT - 1);
+
+	send();
+	flipScreen(framePage);
 
 	//Put back the original palettes and textures
 	for(int i = 0; i < 3; i++)

@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <string>
 #include "filesystem_def.h"
 #include "../ui_shared/EmulationSampler.h"
 
@@ -25,5 +26,6 @@ private:
 
 	CEmulationSampler m_sampler;
 	FILE* m_file = nullptr;
+	std::string m_renderer;
 	Clock::time_point m_lastUpdateTime;
 };
