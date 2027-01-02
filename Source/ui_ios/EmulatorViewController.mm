@@ -17,8 +17,10 @@
 #include "sound/SH_OpenAL/SH_OpenAL.h"
 #include "../ui_shared/StatsManager.h"
 #include "AotLibrary.h"
+#include "PerfLog.h"
 
 CPS2VM* g_virtualMachine = nullptr;
+static std::unique_ptr<CPerfLog> g_perfLog;
 CGSHandler::NewFrameEvent::Connection g_gsNewFrameConnection;
 #ifdef PROFILE
 CPS2VM::NewFrameEvent::Connection g_newFrameConnection;
@@ -140,7 +142,7 @@ CPS2VM::NewFrameEvent::Connection g_newFrameConnection;
 			[self showBootError:[NSString stringWithUTF8String:exception.what()]];
 			return;
 		}
-		[self setupBarcodeScannerButton];
+		[self setupArcadeButtons];
 	}
 	else if(BootableUtils::IsBootableExecutablePath(bootablePath))
 	{
@@ -153,7 +155,19 @@ CPS2VM::NewFrameEvent::Connection g_newFrameConnection;
 		g_virtualMachine->m_ee->m_os->BootFromCDROM();
 	}
 
+	{
+		//This can be retrieved through the Files app
+		NSString* documentsPath = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+		g_perfLog = std::make_unique<CPerfLog>(*g_virtualMachine, fs::path([[documentsPath stringByAppendingPathComponent:@"PerfLog.csv"] fileSystemRepresentation]));
+		self.perfLogTimer = [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(updatePerfLog) userInfo:nil repeats:YES];
+	}
+
 	g_virtualMachine->Resume();
+}
+
+- (void)updatePerfLog
+{
+	if(g_perfLog) g_perfLog->Update();
 }
 
 - (void)showBootError:(NSString*)message
@@ -169,16 +183,21 @@ CPS2VM::NewFrameEvent::Connection g_newFrameConnection;
 
 - (void)viewDidDisappear:(BOOL)animated
 {
-	[self hideBarcodeScanner];
-	[self.barcodeScannerButton removeFromSuperview];
+	[self hideArcadePanels];
+	[self.arcadeButtons removeFromSuperview];
+	self.arcadeButtons = nil;
 	self.barcodeScannerButton = nil;
+	self.cardListButton = nil;
 
 	[[NSNotificationCenter defaultCenter] removeObserver:self.connectObserver];
 	[[NSNotificationCenter defaultCenter] removeObserver:self.disconnectObserver];
 	[self toggleHardwareController:NO];
 
 	[self resetStatsTimer];
+	[self.perfLogTimer invalidate];
+	self.perfLogTimer = nil;
 	g_virtualMachine->Pause();
+	g_perfLog.reset();
 	g_virtualMachine->Destroy();
 	delete g_virtualMachine;
 	g_virtualMachine = nullptr;
@@ -283,35 +302,77 @@ CPS2VM::NewFrameEvent::Connection g_newFrameConnection;
 	[self updateOnScreenWidgets];
 }
 
-- (void)setupBarcodeScannerButton
+- (UIButton*)createArcadeButton:(NSString*)title action:(SEL)action
+{
+	UIButton* button = [UIButton buttonWithType:UIButtonTypeSystem];
+	[button setTitle:title forState:UIControlStateNormal];
+	button.titleLabel.font = [UIFont boldSystemFontOfSize:17];
+	button.backgroundColor = [UIColor colorWithWhite:1 alpha:0.85];
+	button.layer.cornerRadius = 8;
+	[button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+	return button;
+}
+
+- (void)setupArcadeButtons
 {
 	if(!ArcadeUtils::HasBarcodeReader()) return;
 
-	UIButton* button = [UIButton buttonWithType:UIButtonTypeSystem];
-	[button setTitle:@"Scan Card" forState:UIControlStateNormal];
-	button.backgroundColor = [UIColor whiteColor];
-	button.translatesAutoresizingMaskIntoConstraints = NO;
-	[button addTarget:self action:@selector(onScanCardButtonClick) forControlEvents:UIControlEventTouchUpInside];
-	[self.view addSubview:button];
+	self.cardListButton = [self createArcadeButton:@"選卡" action:@selector(onCardListButtonClick)];
+	self.barcodeScannerButton = [self createArcadeButton:@"鏡頭掃卡" action:@selector(onScanCardButtonClick)];
+	UIButton* coinButton = [self createArcadeButton:@"投幣" action:@selector(onCoinButtonClick)];
+
+	self.arcadeButtons = [[UIStackView alloc] initWithArrangedSubviews:@[ self.cardListButton, self.barcodeScannerButton, coinButton ]];
+	self.arcadeButtons.distribution = UIStackViewDistributionFillEqually;
+	self.arcadeButtons.spacing = 8;
+	self.arcadeButtons.translatesAutoresizingMaskIntoConstraints = NO;
+	[self.view addSubview:self.arcadeButtons];
 	[NSLayoutConstraint activateConstraints:@[
-		[button.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
-		[button.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-		[button.widthAnchor constraintEqualToConstant:120],
-		[button.heightAnchor constraintEqualToConstant:32],
+		[self.arcadeButtons.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:4],
+		[self.arcadeButtons.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+		[self.arcadeButtons.widthAnchor constraintEqualToConstant:316],
+		[self.arcadeButtons.heightAnchor constraintEqualToConstant:40],
 	]];
-	self.barcodeScannerButton = button;
+}
+
+- (void)onCoinButtonClick
+{
+	ArcadeUtils::InsertCoin();
+}
+
+- (void)onCardListButtonClick
+{
+	bool visible = (self.cardListViewController != nil);
+	[self hideArcadePanels];
+	if(!visible) [self showCardList];
 }
 
 - (void)onScanCardButtonClick
 {
-	if(self.barcodeScannerViewController)
-	{
-		[self hideBarcodeScanner];
-	}
-	else
-	{
-		[self showBarcodeScanner];
-	}
+	bool visible = (self.barcodeScannerViewController != nil);
+	[self hideArcadePanels];
+	if(!visible) [self showBarcodeScanner];
+}
+
+- (void)showCardList
+{
+	//Overlaid for the same reason as the scanner, on a side to let the game be seen
+	auto cardList = [[CardListViewController alloc] init];
+	cardList.barcodeHandler = ^(NSString* barcode) {
+	  ArcadeUtils::SendBarcode([barcode UTF8String]);
+	};
+	[self addChildViewController:cardList];
+	cardList.view.translatesAutoresizingMaskIntoConstraints = NO;
+	[self.view addSubview:cardList.view];
+	auto safeArea = self.view.safeAreaLayoutGuide;
+	[NSLayoutConstraint activateConstraints:@[
+		[cardList.view.topAnchor constraintEqualToAnchor:self.arcadeButtons.bottomAnchor constant:8],
+		[cardList.view.bottomAnchor constraintEqualToAnchor:safeArea.bottomAnchor constant:-8],
+		[cardList.view.trailingAnchor constraintEqualToAnchor:safeArea.trailingAnchor constant:-8],
+		[cardList.view.widthAnchor constraintEqualToConstant:360],
+	]];
+	[cardList didMoveToParentViewController:self];
+	self.cardListViewController = cardList;
+	[self.cardListButton setTitle:@"關閉" forState:UIControlStateNormal];
 }
 
 - (void)showBarcodeScanner
@@ -326,24 +387,30 @@ CPS2VM::NewFrameEvent::Connection g_newFrameConnection;
 	scanner.view.translatesAutoresizingMaskIntoConstraints = NO;
 	[self.view addSubview:scanner.view];
 	[NSLayoutConstraint activateConstraints:@[
-		[scanner.view.topAnchor constraintEqualToAnchor:self.barcodeScannerButton.bottomAnchor constant:8],
+		[scanner.view.topAnchor constraintEqualToAnchor:self.arcadeButtons.bottomAnchor constant:8],
 		[scanner.view.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
 		[scanner.view.widthAnchor constraintEqualToConstant:360],
 		[scanner.view.heightAnchor constraintEqualToConstant:240],
 	]];
 	[scanner didMoveToParentViewController:self];
 	self.barcodeScannerViewController = scanner;
-	[self.barcodeScannerButton setTitle:@"Close Scanner" forState:UIControlStateNormal];
+	[self.barcodeScannerButton setTitle:@"關閉" forState:UIControlStateNormal];
 }
 
-- (void)hideBarcodeScanner
+- (void)hideArcadePanels
 {
-	if(!self.barcodeScannerViewController) return;
-	[self.barcodeScannerViewController willMoveToParentViewController:nil];
-	[self.barcodeScannerViewController.view removeFromSuperview];
-	[self.barcodeScannerViewController removeFromParentViewController];
+	UIViewController* panel = self.barcodeScannerViewController ?: static_cast<UIViewController*>(self.cardListViewController);
+	if(panel)
+	{
+		//Only one can be visible at a time
+		[panel willMoveToParentViewController:nil];
+		[panel.view removeFromSuperview];
+		[panel removeFromParentViewController];
+	}
 	self.barcodeScannerViewController = nil;
-	[self.barcodeScannerButton setTitle:@"Scan Card" forState:UIControlStateNormal];
+	self.cardListViewController = nil;
+	[self.barcodeScannerButton setTitle:@"鏡頭掃卡" forState:UIControlStateNormal];
+	[self.cardListButton setTitle:@"選卡" forState:UIControlStateNormal];
 }
 
 - (void)resetStatsTimer

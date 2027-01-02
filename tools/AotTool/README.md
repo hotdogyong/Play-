@@ -23,8 +23,11 @@ The `patches/CodeGen.patch` file needs to be applied on `deps/CodeGen` before do
     # Finds code inside of the game's executable
     AotTool scan main.elf game.blocks arcadedefs/akaievo*.arcadedef
 
+    # Does the same for IOP modules, as they are in memory once loaded (file names are their addresses)
+    AotTool scan-iop iop.blocks 00021600.bin ...
+
     # Translates and adds the library to the app, more block files can be specified
-    tools/AotTool/make_library.sh -i Play.ipa AotTool output game.blocks MissingBlocks.bin
+    tools/AotTool/make_library.sh -i Play.ipa AotTool output game.blocks iop.blocks MissingBlocks.bin
 
 `output/Play_with_blocks.ipa` can then be signed and installed (ie.: with Sideloadly).
 

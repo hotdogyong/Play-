@@ -46,8 +46,6 @@ endif()
 list(APPEND UI_JS_PROJECT_LIBS sh_openal)
 
 add_executable(Play
-	EmulationSampler.cpp
-	EmulationSampler.h
 	GSH_OpenGLJs.cpp
 	GSH_OpenGLJs.h
 	InputProviderEmscripten.cpp

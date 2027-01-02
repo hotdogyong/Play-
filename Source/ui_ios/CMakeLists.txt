@@ -96,12 +96,14 @@ set(OSX_SOURCES
 	AppDelegate.mm
 	BackgroundLayer.m
 	BarcodeScannerViewController.mm
+	CardListViewController.mm
 	CoverViewCell.m
 	CoverViewController.mm
 	DebuggerSimulator.cpp
 	EmulatorViewController.mm
 	GSH_OpenGLiOS.cpp
 	main.mm
+	PerfLog.cpp
 	PreferenceDefs.h
 	RenderView.mm
 	SaveStateViewController.m
@@ -118,11 +120,13 @@ set(OSX_HEADERS
 	AppDelegate.h
 	BackgroundLayer.h
 	BarcodeScannerViewController.h
+	CardListViewController.h
 	CoverViewCell.h
 	CoverViewController.h
 	DebuggerSimulator.h
 	EmulatorViewController.h
 	GSH_OpenGLiOS.h
+	PerfLog.h
 	RenderView.h
 	SaveStateViewController.h
 	SettingsListSelectorViewController.h
@@ -134,6 +138,7 @@ set(OSX_HEADERS
 )
 
 set(OSX_RES
+	${CMAKE_CURRENT_SOURCE_DIR}/../../js/arcade_browser/public/cards.json
 	${CMAKE_CURRENT_SOURCE_DIR}/../../GameConfig.xml
 	${CMAKE_CURRENT_SOURCE_DIR}/Base.lproj/Main.storyboard
 	${CMAKE_CURRENT_SOURCE_DIR}/Resources/icon@2x.png

@@ -46,6 +46,17 @@ public:
 		m_activity.store(activity, std::memory_order_relaxed);
 	}
 
+	//Set while running code that was not translated ahead of time
+	static bool IsInterpreting()
+	{
+		return m_interpreting.load(std::memory_order_relaxed);
+	}
+
+	static void SetInterpreting(bool interpreting)
+	{
+		m_interpreting.store(interpreting, std::memory_order_relaxed);
+	}
+
 	static void Add(COUNTER counter, uint32 value)
 	{
 		m_counters[counter].fetch_add(value, std::memory_order_relaxed);
@@ -59,6 +70,7 @@ public:
 
 private:
 	static inline std::atomic<ACTIVITY> m_activity = ACTIVITY_OTHER;
+	static inline std::atomic<bool> m_interpreting = false;
 	static inline std::atomic<uint32> m_counters[COUNTER_MAX];
 };
 

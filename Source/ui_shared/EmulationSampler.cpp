@@ -7,8 +7,12 @@ CEmulationSampler::CEmulationSampler(CPS2VM& virtualMachine)
     : m_virtualMachine(virtualMachine)
 {
 	m_thread = std::thread([this]() { ThreadProc(); });
-	//Runs until the page is closed
-	m_thread.detach();
+}
+
+CEmulationSampler::~CEmulationSampler()
+{
+	m_running = false;
+	m_thread.join();
 }
 
 CEmulationSampler::SAMPLES CEmulationSampler::Fetch(size_t hotspotCount)
@@ -17,11 +21,13 @@ CEmulationSampler::SAMPLES CEmulationSampler::Fetch(size_t hotspotCount)
 	{
 		std::lock_guard lock(m_mutex);
 		samples.activities = m_activities;
+		samples.interpreted = m_interpreted;
 		for(const auto& [key, sampleCount] : m_hotspots)
 		{
 			samples.hotspots.push_back({key.first, key.second, sampleCount});
 		}
 		m_activities = {};
+		m_interpreted = 0;
 		m_hotspots.clear();
 	}
 	hotspotCount = std::min(hotspotCount, samples.hotspots.size());
@@ -37,13 +43,14 @@ void CEmulationSampler::ThreadProc()
 	//and it doesn't matter if the values are a bit outdated.
 	const auto getAddress = [](const CMIPS& context) { return *const_cast<const volatile uint32*>(&context.m_State.nPC); };
 
-	while(1)
+	while(m_running)
 	{
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 
 		auto activity = CEmulationStats::GetActivity();
 		std::lock_guard lock(m_mutex);
 		m_activities[activity]++;
+		if(CEmulationStats::IsInterpreting()) m_interpreted++;
 		switch(activity)
 		{
 		case CEmulationStats::ACTIVITY_EE:

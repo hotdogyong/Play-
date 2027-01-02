@@ -3,11 +3,11 @@
 #include <emscripten.h>
 #include <emscripten/bind.h>
 #include "Ps2VmJs.h"
-#include "EmulationSampler.h"
 #include "GSH_OpenGLJs.h"
 #include "sound/SH_OpenAL/SH_OpenALProxy.h"
 #include "input/PH_GenericInput.h"
 #include "InputProviderEmscripten.h"
+#include "ui_shared/EmulationSampler.h"
 #include "ui_shared/StatsManager.h"
 #include "ui_shared/ArcadeUtils.h"
 #include "DefaultAppConfig.h"

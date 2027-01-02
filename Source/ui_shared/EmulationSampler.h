@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -23,10 +24,15 @@ public:
 	struct SAMPLES
 	{
 		std::array<uint32, CEmulationStats::ACTIVITY_MAX> activities = {};
+		uint32 interpreted = 0; //Samples where code that's not in the block library was running
 		std::vector<HOTSPOT> hotspots;
 	};
 
 	CEmulationSampler(CPS2VM&);
+	~CEmulationSampler();
+
+	CEmulationSampler(const CEmulationSampler&) = delete;
+	CEmulationSampler& operator=(const CEmulationSampler&) = delete;
 
 	//Returns what has been accumulated since the last call
 	SAMPLES Fetch(size_t hotspotCount);
@@ -41,6 +47,9 @@ private:
 	std::mutex m_mutex;
 	std::array<uint32, CEmulationStats::ACTIVITY_MAX> m_activities = {};
 	std::map<HotspotKey, uint32> m_hotspots;
+	uint32 m_interpreted = 0;
+
+	std::atomic<bool> m_running = true;
 
 	std::thread m_thread;
 };

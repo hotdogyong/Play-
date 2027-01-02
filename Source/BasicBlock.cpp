@@ -3,6 +3,7 @@
 #include "offsetof_def.h"
 #include "MipsJitter.h"
 #include "Jitter_CodeGenFactory.h"
+#include "EmulationStats.h"
 #include "PerfCounters.h"
 
 #if defined(AOT_BUILD_CACHE) || defined(AOT_USE_CACHE)
@@ -398,10 +399,14 @@ void CBasicBlock::Execute()
 		m_aotFunction(&m_context);
 	}
 	else
-#endif
 	{
+		CEmulationStats::SetInterpreting(true);
 		m_function(&m_context);
+		CEmulationStats::SetInterpreting(false);
 	}
+#else
+	m_function(&m_context);
+#endif
 
 	assert(m_context.m_State.nGPR[0].nV0 == 0);
 	assert(m_context.m_State.nGPR[0].nV1 == 0);

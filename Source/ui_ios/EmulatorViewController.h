@@ -3,6 +3,7 @@
 #import "iCadeReaderView.h"
 #import "VirtualPadView.h"
 #import "BarcodeScannerViewController.h"
+#import "CardListViewController.h"
 
 @interface EmulatorViewController : UIViewController <iCadeEventDelegate>
 
@@ -17,7 +18,11 @@
 @property NSString* bootablePath;
 
 @property(nonatomic, strong) BarcodeScannerViewController* barcodeScannerViewController;
+@property(nonatomic, strong) CardListViewController* cardListViewController;
+@property(nonatomic, strong) UIStackView* arcadeButtons;
 @property(nonatomic, strong) UIButton* barcodeScannerButton;
+@property(nonatomic, strong) UIButton* cardListButton;
+@property(nonatomic, strong) NSTimer* perfLogTimer;
 
 @property NSTimer* fpsCounterTimer;
 @property UILabel* fpsCounterLabel;

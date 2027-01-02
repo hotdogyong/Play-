@@ -497,3 +497,38 @@ void ScanExecutable(const fs::path& elfPath, const std::vector<fs::path>& arcade
 		printf("VU1 variants: %zu blocks.\n", variantCount);
 	}
 }
+
+void ScanIopImages(const std::vector<fs::path>& imagePaths, const fs::path& outputPath)
+{
+	auto& library = Aot::CLibrary::GetInstance();
+	library.SetMissingBlocksPath(outputPath);
+	library.SetScanOnly(true);
+
+	Iop::CSubSystem iop(true);
+	iop.Reset();
+	for(const auto& imagePath : imagePaths)
+	{
+		auto stream = Framework::CreateInputStdStream(imagePath.native());
+		uint32 size = static_cast<uint32>(stream.GetLength()) & ~3;
+		uint32 base = static_cast<uint32>(std::stoul(imagePath.stem().string(), nullptr, 16));
+		if((base & 3) || (base >= PS2::IOP_RAM_SIZE) || (size > (PS2::IOP_RAM_SIZE - base)))
+		{
+			throw std::runtime_error("Invalid IOP image.");
+		}
+		memset(iop.m_ram, 0, PS2::IOP_RAM_SIZE);
+		stream.Read(iop.m_ram + base, size);
+
+		RANGE range = {base, base + size};
+		AddressSet addresses;
+		FindBlockAddresses(iop.m_cpu, range, addresses);
+		for(uint32 address = range.start; address < range.end; address += 4)
+		{
+			uint32 value = iop.m_cpu.m_pMemoryMap->GetInstruction(address);
+			if(((value & 3) == 0) && range.Contains(value)) addresses.insert(value);
+		}
+		addresses.insert(range.start);
+
+		auto executor = ReplaceExecutor<CGenericMipsExecutor<BlockLookupOneWay>>(iop.m_cpu, static_cast<uint32>(PS2::IOP_RAM_SIZE * 4), BLOCK_CATEGORY_PS2_IOP);
+		printf("IOP image: 0x%08X - 0x%08X, %zu blocks.\n", range.start, range.end, CreateBlocks(executor, range, addresses));
+	}
+}

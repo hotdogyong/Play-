@@ -12,6 +12,7 @@ static void PrintUsage()
 {
 	printf("AotTool usage:\n");
 	printf("\tAotTool scan [Executable] [BlocksFile] [ArcadeDefinition...]\n");
+	printf("\tAotTool scan-iop [BlocksFile] [Image...]\n");
 	printf("\tAotTool compile [arm64|x86_64] [OutputDirectory] [BlocksFile...]\n");
 	printf("\tAotTool verify [Library] [MaxBlockCount] [BlocksFile...]\n");
 }
@@ -41,6 +42,10 @@ int main(int argc, const char** argv)
 		if(!strcmp(argv[1], "scan"))
 		{
 			ScanExecutable(argv[2], std::vector<fs::path>(argv + 4, argv + argc), argv[3]);
+		}
+		else if(!strcmp(argv[1], "scan-iop"))
+		{
+			ScanIopImages(std::vector<fs::path>(argv + 3, argv + argc), argv[2]);
 		}
 		else if(!strcmp(argv[1], "compile") && (argc >= 5))
 		{

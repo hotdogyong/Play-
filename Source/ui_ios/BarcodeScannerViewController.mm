@@ -106,7 +106,7 @@ static const NSTimeInterval CARD_REPEAT_DELAY = 1.0;
 
 - (void)showCameraDenied
 {
-	self.statusLabel.text = @"Camera access is disabled. Allow it for Play! in the Settings app.";
+	self.statusLabel.text = @"相機沒有開啟權限，請到「設定」App 允許 Play! 使用相機";
 }
 
 - (void)startSession
@@ -114,7 +114,7 @@ static const NSTimeInterval CARD_REPEAT_DELAY = 1.0;
 	//Scanner might have been closed while waiting for the permission
 	if(!self.view.window) return;
 
-	self.statusLabel.text = @"Point the camera at a card's barcode";
+	self.statusLabel.text = @"把卡片條碼對準鏡頭";
 
 	__weak BarcodeScannerViewController* weakSelf = self;
 	dispatch_async(self.sessionQueue, ^{
@@ -132,7 +132,7 @@ static const NSTimeInterval CARD_REPEAT_DELAY = 1.0;
 		}
 		else
 		{
-			weakSelf.statusLabel.text = @"Camera is not available.";
+			weakSelf.statusLabel.text = @"相機無法使用";
 		}
 	  });
 	});
@@ -230,12 +230,12 @@ static const NSTimeInterval CARD_REPEAT_DELAY = 1.0;
 	bool isCard = (barcode.length == CARD_BARCODE_LENGTH) && [barcode canBeConvertedToEncoding:NSASCIIStringEncoding];
 	if(!isCard)
 	{
-		self.statusLabel.text = [NSString stringWithFormat:@"Not a game card: %@", barcode];
+		self.statusLabel.text = [NSString stringWithFormat:@"這不是遊戲卡片：%@", barcode];
 		[self.feedbackGenerator notificationOccurred:UINotificationFeedbackTypeError];
 		return;
 	}
 
-	self.statusLabel.text = [NSString stringWithFormat:@"Scanned: %@", barcode];
+	self.statusLabel.text = [NSString stringWithFormat:@"已刷卡：%@", barcode];
 	[self.feedbackGenerator notificationOccurred:UINotificationFeedbackTypeSuccess];
 	if(self.barcodeHandler)
 	{

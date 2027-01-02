@@ -64,6 +64,8 @@ set(SHARED_UI_SRC_FILES
 	BootablesProcesses.h
 	BootableUtils.cpp
 	BootableUtils.h
+	EmulationSampler.cpp
+	EmulationSampler.h
 	TheGamesDbClient.cpp
 	TheGamesDbClient.h
 	StatsManager.cpp
