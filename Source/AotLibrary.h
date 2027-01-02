@@ -82,7 +82,7 @@ namespace Aot
 		const uint8* code;
 		void** symbols; //Filled by the loader
 	};
-	static_assert(sizeof(LIBRARY_HEADER) == 0x30);
+	static_assert((sizeof(void*) != 8) || (sizeof(LIBRARY_HEADER) == 0x30));
 
 	struct SYMBOL
 	{
