@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 836114a..813fd6c 100644
+index 836114a..12ac769 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -3,6 +3,8 @@ project(CodeGen)
@@ -11,15 +11,7 @@ index 836114a..813fd6c 100644
  set(CMAKE_MODULE_PATH
  	${CMAKE_CURRENT_SOURCE_DIR}/../Dependencies/cmake-modules
  	${CMAKE_MODULE_PATH}
-@@ -63,6 +65,7 @@ add_library(CodeGen
- 	src/Jitter_CodeGen_x86_Md_Sse.cpp
- 	src/Jitter_CodeGen_x86_Mul.h
- 	src/Jitter_CodeGen_x86_Shift.h
-+	src/Jitter_CodeGen_Interpreter.cpp
- 	src/Jitter_CodeGen_Wasm.cpp
- 	src/Jitter_CodeGen_Wasm_64.cpp
- 	src/Jitter_CodeGen_Wasm_Fpu.cpp
-@@ -93,6 +96,7 @@ add_library(CodeGen
+@@ -93,6 +95,7 @@ add_library(CodeGen
  	include/CoffObjectFile.h
  	include/Jitter_CodeGen_AArch32.h
  	include/Jitter_CodeGen_AArch64.h
@@ -27,11 +19,14 @@ index 836114a..813fd6c 100644
  	include/Jitter_CodeGen_Wasm.h
  	include/Jitter_CodeGen_x86_32.h
  	include/Jitter_CodeGen_x86_64.h
-@@ -118,6 +122,14 @@ add_library(CodeGen
+@@ -118,6 +121,17 @@ add_library(CodeGen
  
  target_link_libraries(CodeGen PUBLIC Framework ${CODEGEN_LIBS})
  target_include_directories(CodeGen PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 +
++if(CMAKE_SIZEOF_VOID_P EQUAL 8)
++	target_sources(CodeGen PRIVATE src/Jitter_CodeGen_Interpreter.cpp)
++endif()
 +if(CODEGEN_USE_INTERPRETER)
 +	target_compile_definitions(CodeGen PUBLIC CODEGEN_USE_INTERPRETER)
 +endif()
