@@ -265,7 +265,14 @@ bool VerifyBlocks(const Aot::BlockInfoMap& blocks, uint32 maxBlockCount)
 						if(printedCount++ >= 6) break;
 						printf(" +0x%X(%08X, %08X)", i * 4, words1[i], words2[i]);
 					}
-					if(libraryResult.memory != interpreterResult.memory) printf(" memory");
+					for(uint32 i = 0, printedCount = 0; (i < libraryResult.memory.size()) && (printedCount < 6); i += 4)
+					{
+						auto word1 = *reinterpret_cast<const uint32*>(libraryResult.memory.data() + i);
+						auto word2 = *reinterpret_cast<const uint32*>(interpreterResult.memory.data() + i);
+						if(word1 == word2) continue;
+						printf(" memory+0x%X(%08X, %08X)", i, word1, word2);
+						printedCount++;
+					}
 					if(libraryResult.accessHash != interpreterResult.accessHash) printf(" accesses");
 					printf("\n");
 				}
